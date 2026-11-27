@@ -45,6 +45,46 @@ function caption(name) {
   for(const w of words){const i=lines.length-1;if(lines[i] && (lines[i]+" "+w).length>14)lines.push(w);else lines[i]+=(lines[i]?" ":"")+w;}
   return lines;
 }
+const thresholdFields = [
+  { key: "threshold", label: "Mindestleistung (W)", fallback: 5, step: "any" },
+  { key: "threshold_kwh", label: "Mindestverbrauch heute (kWh)", fallback: 0.10, step: "any" }
+];
+
+class EnergyFlowEditor extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({mode: "open"});
+    root.innerHTML = `<style>
+      :host { display: grid; gap: 16px; padding: 8px 0; }
+      label { display: grid; gap: 5px; color: var(--primary-text-color); }
+      input { padding: 10px; font: inherit; color: inherit; background: var(--card-background-color);
+        border: 1px solid var(--divider-color); border-radius: 6px; }
+    </style>` + thresholdFields.map(({key, label, step}) =>
+      `<label>${label}<input name="${key}" type="number" min="0" step="${step}"></label>`
+    ).join("");
+    root.addEventListener("change", ({target}) => {
+      if (!this.config || !target.validity.valid) return;
+      const config = {...this.config};
+      if (target.value === "") delete config[target.name];
+      else config[target.name] = target.valueAsNumber;
+      this.config = config;
+      this.dispatchEvent(new CustomEvent("config-changed", {detail: {config}, bubbles: true, composed: true}));
+    });
+  }
+
+  setConfig(config) {
+    this.config = config;
+    for (const {key, fallback} of thresholdFields) {
+      const input = this.shadowRoot.querySelector(`[name="${key}"]`);
+      const value = config[key] ?? "";
+      input.placeholder = String(fallback);
+      if (input.value !== String(value)) input.value = value;
+    }
+  }
+}
+
+if (!customElements.get(TAG + "-editor")) customElements.define(TAG + "-editor", EnergyFlowEditor);
+
 class EnergyFlowDashboard extends HTMLElement {
   constructor(){
     super(); this.attachShadow({mode:"open"}); this.next=0; this.rendered="";
@@ -61,7 +101,8 @@ class EnergyFlowDashboard extends HTMLElement {
     });
   }
   setConfig(config){this.cfg=config;this.rendered="";this.paint();}
-  static getStubConfig(){return {threshold:5};}
+  static getConfigElement(){return document.createElement(TAG + "-editor");}
+  static getStubConfig(){return {threshold:5, threshold_kwh:0.10};}
   getCardSize(){return 8;}
   set hass(h){this.h=h;this.tick();}
   connectedCallback(){this.next=0;this.timer=setInterval(()=>this.tick(),15000);this.tick();}
@@ -115,7 +156,7 @@ class EnergyFlowDashboard extends HTMLElement {
       const name=d.name||state?.attributes.friendly_name?.replace(/\s+(Energie|Energy)$/i,"")||d.stat_consumption;
       return {entity:this.daily?d.stat_consumption:entity,energy:this.deviceEnergy?.[d.stat_consumption]??null,w:watts(h,entity),name:name==="Aifryer"?"Airfryer":name,color:c.colors?.[d.stat_consumption]||colors[i%colors.length]};
     }).filter(d=>this.daily
-      ? d.energy==null || d.energy>=0.10
+      ? d.energy==null || d.energy>=Number(c.threshold_kwh??0.10)
       : d.w==null || Math.abs(d.w)>=Number(c.threshold??5));
     const homeSource=sources.filter(s=>s.type==="home" && (s.stat_rate||s.stat_rate_inverted||s.stat_rate_from||s.stat_rate_to));
     const used=sum(homeSource.length?homeSource.map(s=>live(h,s)):source.map(s=>s.w));
@@ -128,7 +169,7 @@ class EnergyFlowDashboard extends HTMLElement {
     };
     const node=(n,x,y)=>{
       const words=caption(n.name),text=words.map((w,i)=>'<text x="0" y="'+(-7-(words.length-1)*7+i*14)+'" font-size="'+Math.min(13,Math.floor(160/Math.max(1,w.length)))+'">'+escape(w)+'</text>').join("");
-      const measurement=this.daily && "energy" in n ? fmt(n.energy,2)+" kWh" : fmt(n.w)+" W";
+      const measurement=this.daily && "energy" in n ? fmt(n.energy,2)+" kWh" : fmt(Number.isFinite(n.w) && Math.abs(n.w) < 0.5 ? 0 : n.w)+" W";
       nodes.push('<g transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+text+'<text class="value" y="23">'+measurement+'</text>'+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
