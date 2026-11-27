@@ -115,7 +115,7 @@ class EnergyFlowDashboard extends HTMLElement {
   async refresh(){
     this.busy=true;
     const h=this.h,now=Date.now(),start=midnight(now,h.config.time_zone);
-    if(this.day!==start){this.totals=null;this.deviceEnergy={};this.day=start;}
+    if(this.day!==start){this.totals=null;this.dailyEnergy={};this.day=start;}
     try{
       const [pref,info]=await Promise.all([h.callWS({type:"energy/get_prefs"}),h.callWS({type:"energy/info"})]);
       this.pref=pref;
@@ -129,13 +129,13 @@ class EnergyFlowDashboard extends HTMLElement {
       const meters=pref.device_consumption.map(device=>device.stat_consumption).filter(Boolean);
       const ids=[...new Set([...meters,...from,...to,...pv,...dis,...ch,...home.map(s=>s.stat_energy_to),...costs,...gains].filter(Boolean))];
       const stats=ids.length?await h.callWS({type:"recorder/statistics_during_period",start_time:new Date(start).toISOString(),end_time:new Date(now).toISOString(),statistic_ids:ids,period:"5minute",types:["change"],units:{energy:"kWh"}}):{};
-      this.deviceEnergy=Object.fromEntries(meters.map(id=>[id,change(stats,id)]));
+      this.dailyEnergy=Object.fromEntries(ids.map(id=>[id,change(stats,id)]));
       const total=arr=>sum(arr.map(id=>id?change(stats,id):null));
       const minus=arr=>arr.map(v=>v==null?null:-v);
       const used=home.length?total(home.map(s=>s.stat_energy_to)):sum([total(from),total(pv),total(dis),...minus([total(to),total(ch)])]);
       const cost=costs.length && costs.every(Boolean)?sum([total(costs),...minus([total(gains.filter(Boolean))])]):null;
       const adjustment=grid.reduce((v,g)=>v+Number(g.cost_adjustment_day||0),0);
-      this.totals=[used,total(to),total(pv),cost==null?null:cost+adjustment];
+      this.totals={used,imported:total(from),exported:total(to),solar:total(pv),cost:cost==null?null:cost+adjustment};
       this.error="";this.next=now+60000;
     }catch(e){this.error=String(e?.message||e);this.next=now+20000;}
     finally{this.busy=false;this.paint();}
@@ -149,12 +149,18 @@ class EnergyFlowDashboard extends HTMLElement {
     const source=kinds.flatMap(type=>sources.filter(s=>s.type===type).map(s=>{
       const entity=s.stat_rate||s.stat_rate_inverted||s.stat_rate_from||s.stat_rate_to;
       const socId=c.battery_soc?.[s.stat_energy_from]||s.stat_soc;
-      return {type,name:c.names?.[s.stat_energy_from]||((type==="battery"||type==="solar")&&sources.filter(v=>v.type===type).length===1?labels[type]:s.name||labels[type]),entity,w:live(h,s),color:hues[type],soc:type==="battery"?number(h,socId):null};
+      const energy = this.dailyEnergy?.[s.stat_energy_from];
+      const outgoing = this.dailyEnergy?.[s.stat_energy_to];
+      const flows = type === "solar" ? null : [
+        s.stat_energy_from && [type === "grid" ? "Bezug" : "Entladen", energy],
+        s.stat_energy_to && [type === "grid" ? "Export" : "Laden", outgoing]
+      ].filter(Boolean);
+      return {type,energy,flows,name:c.names?.[s.stat_energy_from]||((type==="battery"||type==="solar")&&sources.filter(v=>v.type===type).length===1?labels[type]:s.name||labels[type]),entity,w:live(h,s),color:hues[type],soc:type==="battery"?number(h,socId):null};
     }));
     const devices=this.pref.device_consumption.map((d,i)=>{
       const entity=c.power_overrides?.[d.stat_consumption]||d.stat_rate, state=h.states[d.stat_consumption];
       const name=d.name||state?.attributes.friendly_name?.replace(/\s+(Energie|Energy)$/i,"")||d.stat_consumption;
-      return {entity:this.daily?d.stat_consumption:entity,energy:this.deviceEnergy?.[d.stat_consumption]??null,w:watts(h,entity),name:name==="Aifryer"?"Airfryer":name,color:c.colors?.[d.stat_consumption]||colors[i%colors.length]};
+      return {entity:this.daily?d.stat_consumption:entity,energy:this.dailyEnergy?.[d.stat_consumption]??null,w:watts(h,entity),name:name==="Aifryer"?"Airfryer":name,color:c.colors?.[d.stat_consumption]||colors[i%colors.length]};
     }).filter(d=>this.daily
       ? d.energy==null || d.energy>=Number(c.threshold_kwh??0.10)
       : d.w==null || Math.abs(d.w)>=Number(c.threshold??5));
@@ -165,12 +171,16 @@ class EnergyFlowDashboard extends HTMLElement {
     const route=(x,y,tx,ty,color,active)=>{
       const mid=(y+ty)/2, d="M"+x+" "+y+" C"+x+" "+mid+" "+tx+" "+mid+" "+tx+" "+ty;
       lines.push('<path class="wire" stroke="'+color+'" d="'+d+'"/>');
-      if(active)lines.push('<path class="dots" stroke="'+color+'" d="'+d+'"/>');
+      if(active && !this.daily)lines.push('<path class="dots" stroke="'+color+'" d="'+d+'"/>');
     };
     const node=(n,x,y)=>{
       const words=caption(n.name),text=words.map((w,i)=>'<text x="0" y="'+(-7-(words.length-1)*7+i*14)+'" font-size="'+Math.min(13,Math.floor(160/Math.max(1,w.length)))+'">'+escape(w)+'</text>').join("");
-      const measurement=this.daily && "energy" in n ? fmt(n.energy,2)+" kWh" : fmt(Number.isFinite(n.w) && Math.abs(n.w) < 0.5 ? 0 : n.w)+" W";
-      nodes.push('<g transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+text+'<text class="value" y="23">'+measurement+'</text>'+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
+      const measurement=this.daily ? fmt(n.energy,2)+" kWh" : fmt(Number.isFinite(n.w) && Math.abs(n.w) < 0.5 ? 0 : n.w)+" W";
+      const split = this.daily && n.flows?.length;
+      const readings = split ? n.flows.map(([label, value], index) =>
+        '<text y="'+(9+index*12)+'" font-size="10">'+label+' '+fmt(value,2)+' kWh</text>'
+      ).join("") : '<text class="value" y="23">'+measurement+'</text>';
+      nodes.push('<g transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+text+readings+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
     for(const s of points){
@@ -186,9 +196,13 @@ class EnergyFlowDashboard extends HTMLElement {
       const row=Math.floor(i/cols),count=Math.min(cols,devices.length-row*cols),x=cx+(i%cols-(count-1)/2)*124,y=375+row*138;
       route(cx,homeY+49,x,y-49,n.color,!this.daily && n.w!=null && Math.abs(n.w)>=1);node(n,x,y);
     });
-    node({name:"Home",w:used,color:"#e2c3ff"},cx,homeY);
-    const values=this.totals||[],currency=h.config.currency||"EUR";
-    const tiles=["Hausverbrauch","Einspeisung","Solarproduktion","Stromkosten netto"].map((label,i)=>'<div><span>'+label+'</span><strong>'+fmt(values[i],2)+' <small>'+escape(i===3?currency:"kWh")+'</small></strong></div>').join("");
+    node({name:"Home",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
+    const values=this.totals||{},currency=h.config.currency||"EUR";
+    const tiles=[
+      ["Hausverbrauch",values.used,"kWh"],["Netzbezug",values.imported,"kWh"],
+      ["Einspeisung",values.exported,"kWh"],["Solarproduktion",values.solar,"kWh"],
+      ["Stromkosten netto",values.cost,currency]
+    ].map(([label,value,unit])=>'<div><span>'+label+'</span><strong>'+fmt(value,2)+' <small>'+escape(unit)+'</small></strong></div>').join("");
     const height=devices.length?438+138*(Math.ceil(devices.length/cols)-1):280;
     const tariff=sources.find(s=>s.type==="grid");
     const price=tariff?.entity_energy_price?number(h,tariff.entity_energy_price):tariff?.number_energy_price;
@@ -196,12 +210,12 @@ class EnergyFlowDashboard extends HTMLElement {
     const prices=Number.isFinite(price)?'<small class="price">Bezug '+fmt(price,2)+(Number.isFinite(exportPrice)?' · Einspeisung '+fmt(exportPrice,2):'')+' '+escape(currency)+'/kWh</small>':'';
     const modes=[["live","Live · W"],["daily","Heute · kWh"]].map(([id,label])=>
       '<button type="button" data-mode="'+id+'" aria-pressed="'+((id==="daily")===Boolean(this.daily))+'">'+label+'</button>').join("");
-    const controls='<div class="modes" role="group" aria-label="Anzeige der Verbraucher"><span>Verbraucher</span>'+modes+'</div>';
-    const html='<style>'+CSS_TEXT+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="Aktueller Energiefluss">'+lines.join("")+nodes.join("")+'</svg></ha-card>';
+    const controls='<div class="modes" role="group" aria-label="Anzeige des Energieflusses"><span>Energiefluss</span>'+modes+'</div>';
+    const html='<style>'+CSS_TEXT+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg></ha-card>';
     if(html!==this.rendered){this.rendered=html;this.shadowRoot.innerHTML=html;}
   }
 }
-const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-width:700px}section div{padding:10px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 27.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-28}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}@media(max-width:650px){section{grid-template-columns:repeat(2,minmax(0,1fr))}}';
+const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));gap:8px;max-width:900px}section div{padding:10px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 27.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-28}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}@media(max-width:650px){section{grid-template-columns:repeat(2,minmax(0,1fr))}}';
 if(!customElements.get(TAG))customElements.define(TAG,EnergyFlowDashboard);
 window.customCards=window.customCards||[];
 if(!window.customCards.some(c=>c.type===TAG))window.customCards.push({type:TAG,name:"Energiefluss Dashboard",description:"Live-Leistung und heutige Strombilanz aus dem Energie-Dashboard."});
