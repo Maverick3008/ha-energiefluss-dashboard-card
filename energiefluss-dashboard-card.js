@@ -207,7 +207,7 @@ class EnergyFlowDashboard extends HTMLElement {
       ["Batterie geladen",values.charged,"kWh"],["Batterie entladen",values.discharged,"kWh"],
       ["Stromkosten netto",values.cost,currency]
     ].map(([label,value,unit])=>'<div><span>'+label+'</span><strong>'+fmt(value,2)+' <small>'+escape(unit)+'</small></strong></div>').join("");
-    const height=devices.length?438+138*(Math.ceil(devices.length/cols)-1):280;
+    const height=devices.length?460+138*(Math.ceil(devices.length/cols)-1):300;
     const tariff=sources.find(s=>s.type==="grid");
     const price=tariff?.entity_energy_price?number(h,tariff.entity_energy_price):tariff?.number_energy_price;
     const exportPrice=c.export_price_entity?number(h,c.export_price_entity):tariff?.entity_energy_price_export?number(h,tariff.entity_energy_price_export):tariff?.number_energy_price_export;
@@ -234,7 +234,7 @@ const COMPACT_CSS = `
   section span { font-size: .74rem; line-height: 1.2; overflow-wrap: anywhere; }
   section strong { font-size: 1rem; margin-top: 2px; }
   .modes { margin: 7px 0; }
-  svg { max-height: clamp(260px, min(64dvh, calc(100dvh - 245px)), 650px); }
+  svg { max-height: max(0px, calc(clamp(260px, min(64dvh, calc(100dvh - 245px)), 650px) - 24px - env(safe-area-inset-bottom, 0px))); }
 }`;
 if(!customElements.get(TAG))customElements.define(TAG,EnergyFlowDashboard);
 window.customCards=window.customCards||[];
