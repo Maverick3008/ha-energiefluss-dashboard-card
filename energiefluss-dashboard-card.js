@@ -212,11 +212,24 @@ class EnergyFlowDashboard extends HTMLElement {
     const modes=[["live","Live · W"],["daily","Heute · kWh"]].map(([id,label])=>
       '<button type="button" data-mode="'+id+'" aria-pressed="'+((id==="daily")===Boolean(this.daily))+'">'+label+'</button>').join("");
     const controls='<div class="modes" role="group" aria-label="Anzeige des Energieflusses"><span>Energiefluss</span>'+modes+'</div>';
-    const html='<style>'+CSS_TEXT+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg></ha-card>';
+    const html='<style>'+CSS_TEXT+COMPACT_CSS+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg></ha-card>';
     if(html!==this.rendered){this.rendered=html;this.shadowRoot.innerHTML=html;}
   }
 }
 const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 27.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-28}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
+const COMPACT_CSS = `
+:host { container-type: inline-size; }
+@container (max-width: 1100px) {
+  ha-card { padding: 12px; }
+  header { gap: 8px; margin-bottom: 8px; }
+  header b { font-size: 1.2rem; }
+  section { grid-template-columns: repeat(auto-fit, minmax(min(6.35rem, 100%), 1fr)); gap: 4px; }
+  section div { padding: 6px 4px; }
+  section span { font-size: .74rem; line-height: 1.2; overflow-wrap: anywhere; }
+  section strong { font-size: 1rem; margin-top: 2px; }
+  .modes { margin: 7px 0; }
+  svg { max-height: clamp(260px, min(64dvh, calc(100dvh - 245px)), 650px); }
+}`;
 if(!customElements.get(TAG))customElements.define(TAG,EnergyFlowDashboard);
 window.customCards=window.customCards||[];
 if(!window.customCards.some(c=>c.type===TAG))window.customCards.push({type:TAG,name:"Energiefluss Dashboard",description:"Live-Leistung und heutige Strombilanz aus dem Energie-Dashboard."});
