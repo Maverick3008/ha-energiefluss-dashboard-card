@@ -135,7 +135,7 @@ class EnergyFlowDashboard extends HTMLElement {
       const used=home.length?total(home.map(s=>s.stat_energy_to)):sum([total(from),total(pv),total(dis),...minus([total(to),total(ch)])]);
       const cost=costs.length && costs.every(Boolean)?sum([total(costs),...minus([total(gains.filter(Boolean))])]):null;
       const adjustment=grid.reduce((v,g)=>v+Number(g.cost_adjustment_day||0),0);
-      this.totals={used,imported:total(from),exported:total(to),solar:total(pv),cost:cost==null?null:cost+adjustment};
+      this.totals={used,imported:total(from),exported:total(to),solar:total(pv),charged:total(ch),discharged:total(dis),cost:cost==null?null:cost+adjustment};
       this.error="";this.next=now+60000;
     }catch(e){this.error=String(e?.message||e);this.next=now+20000;}
     finally{this.busy=false;this.paint();}
@@ -201,6 +201,7 @@ class EnergyFlowDashboard extends HTMLElement {
     const tiles=[
       ["Hausverbrauch",values.used,"kWh"],["Netzbezug",values.imported,"kWh"],
       ["Einspeisung",values.exported,"kWh"],["Solarproduktion",values.solar,"kWh"],
+      ["Batterie geladen",values.charged,"kWh"],["Batterie entladen",values.discharged,"kWh"],
       ["Stromkosten netto",values.cost,currency]
     ].map(([label,value,unit])=>'<div><span>'+label+'</span><strong>'+fmt(value,2)+' <small>'+escape(unit)+'</small></strong></div>').join("");
     const height=devices.length?438+138*(Math.ceil(devices.length/cols)-1):280;
