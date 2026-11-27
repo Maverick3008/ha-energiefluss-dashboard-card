@@ -133,9 +133,12 @@ class EnergyFlowDashboard extends HTMLElement {
       const total=arr=>sum(arr.map(id=>id?change(stats,id):null));
       const minus=arr=>arr.map(v=>v==null?null:-v);
       const used=home.length?total(home.map(s=>s.stat_energy_to)):sum([total(from),total(pv),total(dis),...minus([total(to),total(ch)])]);
-      const cost=costs.length && costs.every(Boolean)?sum([total(costs),...minus([total(gains.filter(Boolean))])]):null;
+      const importCost=costs.length && costs.every(Boolean)?total(costs):null;
+      const cost=sum([importCost,...minus([total(gains.filter(Boolean))])]);
       const adjustment=grid.reduce((v,g)=>v+Number(g.cost_adjustment_day||0),0);
-      this.totals={used,imported:total(from),exported:total(to),solar:total(pv),charged:total(ch),discharged:total(dis),cost:cost==null?null:cost+adjustment};
+      const imported=total(from);
+      const averagePrice=imported>0 && importCost!=null?(importCost+adjustment)/imported:null;
+      this.totals={used,imported,averagePrice,exported:total(to),solar:total(pv),charged:total(ch),discharged:total(dis),cost:cost==null?null:cost+adjustment};
       this.error="";this.next=now+60000;
     }catch(e){this.error=String(e?.message||e);this.next=now+20000;}
     finally{this.busy=false;this.paint();}
@@ -208,7 +211,10 @@ class EnergyFlowDashboard extends HTMLElement {
     const tariff=sources.find(s=>s.type==="grid");
     const price=tariff?.entity_energy_price?number(h,tariff.entity_energy_price):tariff?.number_energy_price;
     const exportPrice=c.export_price_entity?number(h,c.export_price_entity):tariff?.entity_energy_price_export?number(h,tariff.entity_energy_price_export):tariff?.number_energy_price_export;
-    const prices=Number.isFinite(price)?'<small class="price">Bezug '+fmt(price,2)+(Number.isFinite(exportPrice)?' · Einspeisung '+fmt(exportPrice,2):'')+' '+escape(currency)+'/kWh</small>':'';
+    const priceParts=["Ø Netzbezug heute "+fmt(values.averagePrice,3)];
+    if(Number.isFinite(price))priceParts.push("Bezug aktuell "+fmt(price,2));
+    if(Number.isFinite(exportPrice))priceParts.push("Einspeisung "+fmt(exportPrice,2));
+    const prices='<small class="price">'+priceParts.join(" · ")+' '+escape(currency)+'/kWh</small>';
     const modes=[["live","Live · W"],["daily","Heute · kWh"]].map(([id,label])=>
       '<button type="button" data-mode="'+id+'" aria-pressed="'+((id==="daily")===Boolean(this.daily))+'">'+label+'</button>').join("");
     const controls='<div class="modes" role="group" aria-label="Anzeige des Energieflusses"><span>Energiefluss</span>'+modes+'</div>';
