@@ -1,6 +1,6 @@
 # Energiefluss Dashboard Card
 
-Eine eigenständige deutschsprachige Lovelace-Karte für Home Assistant. Sie liest die Stromquellen und Geräte aus den Energie-Einstellungen und zeigt den aktuellen Energiefluss sowie die heutigen Werte für Hausverbrauch, Netzeinspeisung, PV-Produktion und Nettostromkosten. Die Darstellung passt sich an die Zahl sichtbarer Verbraucher und die Bildschirmgröße an.
+Eine eigenständige deutschsprachige Lovelace-Karte für Home Assistant. Sie liest die Stromquellen und Geräte aus den Energie-Einstellungen und zeigt den aktuellen Energiefluss sowie die heutigen Werte für Hausverbrauch, Netzbezug, Netzeinspeisung, PV-Produktion und Nettostromkosten. Die Darstellung passt sich an die Zahl sichtbarer Verbraucher und die Bildschirmgröße an.
 
 ## Manuelle Installation
 
@@ -16,7 +16,7 @@ threshold: 5
 
 ## Verbraucheransicht
 
-Mit **Live · W** zeigt die Karte die momentane Leistung und verwendet den eingestellten Schwellenwert. **Heute · kWh** zeigt Verbraucher ab 0,10 kWh mit ihrem jeweiligen Tagesverbrauch laut Recorder seit Mitternacht in der Home-Assistant-Zeitzone. Fehlende Statistikwerte erscheinen als Strich. Die Quellen und Home zeigen weiterhin die aktuelle Leistung. Beim Öffnen startet die Karte in der Live-Ansicht.
+Mit **Live · W** zeigt die Karte die momentane Leistung und verwendet den eingestellten Schwellenwert. **Heute · kWh** zeigt Verbraucher ab dem eingestellten kWh-Schwellenwert (Standard 0,10 kWh) mit ihrem jeweiligen Tagesverbrauch laut Recorder seit Mitternacht in der Home-Assistant-Zeitzone. Fehlende Statistikwerte erscheinen als Strich. In der Tagesansicht zeigen PV die erzeugte Energie und Home den Hausverbrauch. Das Stromnetz zeigt Bezug und Einspeisung getrennt, die Batterie Entladung und Ladung. Die Daten stammen aus den im Energie-Dashboard konfigurierten Zählern. Beim Öffnen startet die Karte in der Live-Ansicht.
 
 ## Sensoren und Tageswerte
 
