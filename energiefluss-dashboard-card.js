@@ -198,7 +198,10 @@ class EnergyFlowDashboard extends HTMLElement {
     };
     const node=(n,x,y)=>{
       const words=caption(n.name),text=words.map((w,i)=>'<text x="0" y="'+(-7-(words.length-1)*7+i*14)+'" font-size="'+Math.min(13,Math.floor(160/Math.max(1,w.length)))+'">'+escape(w)+'</text>').join("");
-      const measurement=this.daily ? fmt(n.energy,2)+" kWh" : fmt(Number.isFinite(n.w) && Math.abs(n.w) < 0.5 ? 0 : n.w)+" W";
+      // Home Assistant normalizes battery discharge as a positive supply.
+      // Show battery power from the battery's perspective: discharge is negative.
+      const displayWatts=n.type==="battery" && n.w!=null ? -n.w : n.w;
+      const measurement=this.daily ? fmt(n.energy,2)+" kWh" : fmt(Number.isFinite(displayWatts) && Math.abs(displayWatts) < 0.5 ? 0 : displayWatts)+" W";
       const split = this.daily && n.flows?.length;
       const readings = split ? n.flows.map(([label, value], index) =>
         '<text y="'+(9+index*12)+'" font-size="10">'+label+' '+fmt(value,2)+' kWh</text>'
@@ -222,7 +225,7 @@ class EnergyFlowDashboard extends HTMLElement {
     const remainderX=cx+124;
     route('remainder',cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w,remainder.energy);
     node(remainder,remainderX,homeY);
-    node({name:"Home",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
+    node({name:"Hausverbrauch",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
     const values=this.totals||{},currency=h.config.currency||"EUR";
     const tiles=[
       ["Hausverbrauch",values.used,"kWh"],["Netzbezug",values.imported,"kWh"],
