@@ -160,21 +160,32 @@ class EnergyFlowDashboard extends HTMLElement {
       ].filter(Boolean);
       return {type,energy,flows,name:c.names?.[s.stat_energy_from]||((type==="battery"||type==="solar")&&sources.filter(v=>v.type===type).length===1?labels[type]:s.name||labels[type]),entity,w:live(h,s),color:hues[type],soc:type==="battery"?number(h,socId):null};
     }));
-    const devices=this.pref.device_consumption.map((d,i)=>{
+    const allDevices=this.pref.device_consumption.map((d,i)=>{
       const entity=c.power_overrides?.[d.stat_consumption]||d.stat_rate, state=h.states[d.stat_consumption];
       const name=d.name||state?.attributes.friendly_name?.replace(/\s+(Energie|Energy)$/i,"")||d.stat_consumption;
-      return {entity:this.daily?d.stat_consumption:entity,energy:this.dailyEnergy?.[d.stat_consumption]??null,w:watts(h,entity),name:name==="Aifryer"?"Airfryer":name,color:c.colors?.[d.stat_consumption]||colors[i%colors.length]};
-    }).filter(d=>this.daily
+      return {meter:d.stat_consumption,parent:d.included_in_stat,entity:this.daily?d.stat_consumption:entity,energy:this.dailyEnergy?.[d.stat_consumption]??null,w:watts(h,entity),name:name==="Aifryer"?"Airfryer":name,color:c.colors?.[d.stat_consumption]||colors[i%colors.length]};
+    });
+    const devices=allDevices.filter(d=>this.daily
       ? d.energy==null || d.energy>=Number(c.threshold_kwh??0.10)
       : d.w==null || Math.abs(d.w)>=Number(c.threshold??5));
     const homeSource=sources.filter(s=>s.type==="home" && (s.stat_rate||s.stat_rate_inverted||s.stat_rate_from||s.stat_rate_to));
     const used=sum(homeSource.length?homeSource.map(s=>live(h,s)):source.map(s=>s.w));
+    const meters=new Set(allDevices.map(d=>d.meter));
+    const topLevel=allDevices.filter(d=>!meters.has(d.parent) || !d.parent);
+    const residual=(house,key)=>{
+      const measured=sum(topLevel.map(d=>d[key]));
+      return house==null || measured==null ? null : Math.max(0,house-measured);
+    };
+    const remainder={name:"Nicht erfasst",w:residual(used,"w"),energy:residual(this.totals?.used,"energy"),color:"#9099a3"};
     const cols=Math.max(3,Math.min(7,devices.length),source.length),width=cols*124+20,cx=width/2;
     const lines=[],nodes=[];const homeY=216,sourceY=66;
-    const route=(x,y,tx,ty,color,active)=>{
+    const route=(x,y,tx,ty,color,power)=>{
       const mid=(y+ty)/2, d="M"+x+" "+y+" C"+x+" "+mid+" "+tx+" "+mid+" "+tx+" "+ty;
       lines.push('<path class="wire" stroke="'+color+'" d="'+d+'"/>');
-      if(active && !this.daily)lines.push('<path class="dots" stroke="'+color+'" d="'+d+'"/>');
+      if(!this.daily && used>0 && Math.abs(power)>=1){
+        const share=Math.min(1,Math.max(0.05,Math.abs(power)/used));
+        lines.push('<path style="animation-duration:'+(1.5/share).toFixed(2)+'s" class="dots" stroke="'+color+'" d="'+d+'"/>');
+      }
     };
     const node=(n,x,y)=>{
       const words=caption(n.name),text=words.map((w,i)=>'<text x="0" y="'+(-7-(words.length-1)*7+i*14)+'" font-size="'+Math.min(13,Math.floor(160/Math.max(1,w.length)))+'">'+escape(w)+'</text>').join("");
@@ -187,18 +198,21 @@ class EnergyFlowDashboard extends HTMLElement {
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
     for(const s of points){
-      const reverse=s.w<0;route(reverse?cx:s.x,reverse?homeY-49:sourceY+49,reverse?s.x:cx,reverse?sourceY+49:homeY-49,s.color,Math.abs(s.w)>=1);node(s,s.x,sourceY);
+      const reverse=s.w<0;route(reverse?cx:s.x,reverse?homeY-49:sourceY+49,reverse?s.x:cx,reverse?sourceY+49:homeY-49,s.color,s.w);node(s,s.x,sourceY);
     }
     // A grid export can also originate from storage. Only animate direct PV export when unambiguous.
     const g=points.find(s=>s.type==="grid"),p=points.find(s=>s.type==="solar"),b=points.find(s=>s.type==="battery");
     const bridge=(left,right,color,active)=>{if(!left||!right||Math.abs(left.x-right.x)!==124)return;
-      const sign=Math.sign(right.x-left.x);route(left.x+49*sign,sourceY,right.x-49*sign,sourceY,color,active);};
+      const sign=Math.sign(right.x-left.x);route(left.x+49*sign,sourceY,right.x-49*sign,sourceY,color,active?Math.min(Math.abs(left.w),Math.abs(right.w)):0);};
     bridge(p,g,hues.solar,p?.w>0 && g?.w<0 && points.filter(s=>s.type==="battery").every(s=>s.w!=null && s.w<=0));
     bridge(g,b,hues.battery,g?.w>0 && b?.w<0 && points.filter(s=>s.type==="solar").every(s=>s.w===0));
     devices.forEach((n,i)=>{
       const row=Math.floor(i/cols),count=Math.min(cols,devices.length-row*cols),x=cx+(i%cols-(count-1)/2)*124,y=375+row*138;
-      route(cx,homeY+49,x,y-49,n.color,!this.daily && n.w!=null && Math.abs(n.w)>=1);node(n,x,y);
+      route(cx,homeY+49,x,y-49,n.color,n.w);node(n,x,y);
     });
+    const remainderX=cx+124;
+    route(cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w);
+    node(remainder,remainderX,homeY);
     node({name:"Home",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
     const values=this.totals||{},currency=h.config.currency||"EUR";
     const tiles=[
@@ -222,7 +236,7 @@ class EnergyFlowDashboard extends HTMLElement {
     if(html!==this.rendered){this.rendered=html;this.shadowRoot.innerHTML=html;}
   }
 }
-const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 27.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-28}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
+const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 63.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-64}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
 const COMPACT_CSS = `
 :host { container-type: inline-size; }
 @container (max-width: 1100px) {
@@ -239,4 +253,3 @@ const COMPACT_CSS = `
 if(!customElements.get(TAG))customElements.define(TAG,EnergyFlowDashboard);
 window.customCards=window.customCards||[];
 if(!window.customCards.some(c=>c.type===TAG))window.customCards.push({type:TAG,name:"Energiefluss Dashboard",description:"Live-Leistung und heutige Strombilanz aus dem Energie-Dashboard."});
-
