@@ -179,12 +179,15 @@ class EnergyFlowDashboard extends HTMLElement {
     const remainder={name:"Nicht erfasst",w:residual(used,"w"),energy:residual(this.totals?.used,"energy"),color:"#9099a3"};
     const cols=Math.max(3,Math.min(7,devices.length),source.length),width=cols*124+20,cx=width/2;
     const lines=[],nodes=[];const homeY=216,sourceY=66;
-    const route=(x,y,tx,ty,color,power)=>{
+    const activeFlows=[];
+    const route=(key,x,y,tx,ty,color,power)=>{
       const mid=(y+ty)/2, d="M"+x+" "+y+" C"+x+" "+mid+" "+tx+" "+mid+" "+tx+" "+ty;
       lines.push('<path class="wire" stroke="'+color+'" d="'+d+'"/>');
       if(!this.daily && used>0 && Math.abs(power)>=1){
         const share=Math.min(1,Math.max(0.05,Math.abs(power)/used));
-        lines.push('<path style="animation-duration:'+(1.5/share).toFixed(2)+'s" class="dots" stroke="'+color+'" d="'+d+'"/>');
+        const duration=Number((1.5/share).toFixed(2));
+        activeFlows.push({key,duration});
+        lines.push('<path style="animation-duration:'+duration+'s" class="dots" stroke="'+color+'" d="'+d+'"/>');
       }
     };
     const node=(n,x,y)=>{
@@ -198,20 +201,20 @@ class EnergyFlowDashboard extends HTMLElement {
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
     for(const s of points){
-      const reverse=s.w<0;route(reverse?cx:s.x,reverse?homeY-49:sourceY+49,reverse?s.x:cx,reverse?sourceY+49:homeY-49,s.color,s.w);node(s,s.x,sourceY);
+      const reverse=s.w<0;route('source:'+points.indexOf(s)+':'+reverse,reverse?cx:s.x,reverse?homeY-49:sourceY+49,reverse?s.x:cx,reverse?sourceY+49:homeY-49,s.color,s.w);node(s,s.x,sourceY);
     }
     // A grid export can also originate from storage. Only animate direct PV export when unambiguous.
     const g=points.find(s=>s.type==="grid"),p=points.find(s=>s.type==="solar"),b=points.find(s=>s.type==="battery");
     const bridge=(left,right,color,active)=>{if(!left||!right||Math.abs(left.x-right.x)!==124)return;
-      const sign=Math.sign(right.x-left.x);route(left.x+49*sign,sourceY,right.x-49*sign,sourceY,color,active?Math.min(Math.abs(left.w),Math.abs(right.w)):0);};
+      const sign=Math.sign(right.x-left.x);route('bridge:'+left.type+':'+right.type,left.x+49*sign,sourceY,right.x-49*sign,sourceY,color,active?Math.min(Math.abs(left.w),Math.abs(right.w)):0);};
     bridge(p,g,hues.solar,p?.w>0 && g?.w<0 && points.filter(s=>s.type==="battery").every(s=>s.w!=null && s.w<=0));
     bridge(g,b,hues.battery,g?.w>0 && b?.w<0 && points.filter(s=>s.type==="solar").every(s=>s.w===0));
     devices.forEach((n,i)=>{
       const row=Math.floor(i/cols),count=Math.min(cols,devices.length-row*cols),x=cx+(i%cols-(count-1)/2)*124,y=375+row*138;
-      route(cx,homeY+49,x,y-49,n.color,n.w);node(n,x,y);
+      route('device:'+n.meter,cx,homeY+49,x,y-49,n.color,n.w);node(n,x,y);
     });
     const remainderX=cx+124;
-    route(cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w);
+    route('remainder',cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w);
     node(remainder,remainderX,homeY);
     node({name:"Home",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
     const values=this.totals||{},currency=h.config.currency||"EUR";
@@ -233,7 +236,22 @@ class EnergyFlowDashboard extends HTMLElement {
       '<button type="button" data-mode="'+id+'" aria-pressed="'+((id==="daily")===Boolean(this.daily))+'">'+label+'</button>').join("");
     const controls='<div class="modes" role="group" aria-label="Anzeige des Energieflusses"><span>Energiefluss</span>'+modes+'</div>';
     const html='<style>'+CSS_TEXT+COMPACT_CSS+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg></ha-card>';
-    if(html!==this.rendered){this.rendered=html;this.shadowRoot.innerHTML=html;}
+    if(html!==this.rendered){
+      this.rendered=html;
+      this.shadowRoot.innerHTML=html;
+      // Replacing the SVG restarts CSS animations. Resume each wire at its
+      // previous phase, integrating elapsed time at its previous speed.
+      const now=performance.now();
+      const previous=this.flowPhases;
+      this.flowPhases=new Map();
+      this.shadowRoot.querySelectorAll("path.dots").forEach((path,index)=>{
+        const {key,duration}=activeFlows[index];
+        const old=previous?.get(key);
+        const phase=old?(old.phase+(now-old.time)/(1000*old.duration))%1:0;
+        path.style.animationDelay=(-phase*duration)+"s";
+        this.flowPhases.set(key,{phase,time:now,duration});
+      });
+    }
   }
 }
 const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 63.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-64}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
