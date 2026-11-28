@@ -180,9 +180,15 @@ class EnergyFlowDashboard extends HTMLElement {
     const cols=Math.max(3,Math.min(7,devices.length),source.length),width=cols*124+20,cx=width/2;
     const lines=[],nodes=[];const homeY=216,sourceY=66;
     const activeFlows=[];
-    const route=(key,x,y,tx,ty,color,power)=>{
+    const route=(key,x,y,tx,ty,color,power,energy)=>{
       const mid=(y+ty)/2, d="M"+x+" "+y+" C"+x+" "+mid+" "+tx+" "+mid+" "+tx+" "+ty;
-      lines.push('<path class="wire" stroke="'+color+'" d="'+d+'"/>');
+      let thickness="";
+      if(this.daily && energy!==undefined){
+        const house=this.totals?.used;
+        const share=house>0 && Number.isFinite(energy)?Math.max(0,Math.min(1,energy/house)):0;
+        thickness=' style="stroke-width:'+(2+5*Math.sqrt(share)).toFixed(2)+'"';
+      }
+      lines.push('<path class="wire"'+thickness+' stroke="'+color+'" d="'+d+'"/>');
       if(!this.daily && used>0 && Math.abs(power)>=1){
         const share=Math.min(1,Math.max(0.05,Math.abs(power)/used));
         const duration=Number((1.5/share).toFixed(2));
@@ -211,10 +217,10 @@ class EnergyFlowDashboard extends HTMLElement {
     bridge(g,b,hues.battery,g?.w>0 && b?.w<0 && points.filter(s=>s.type==="solar").every(s=>s.w===0));
     devices.forEach((n,i)=>{
       const row=Math.floor(i/cols),count=Math.min(cols,devices.length-row*cols),x=cx+(i%cols-(count-1)/2)*124,y=375+row*138;
-      route('device:'+n.meter,cx,homeY+49,x,y-49,n.color,n.w);node(n,x,y);
+      route('device:'+n.meter,cx,homeY+49,x,y-49,n.color,n.w,n.energy);node(n,x,y);
     });
     const remainderX=cx+124;
-    route('remainder',cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w);
+    route('remainder',cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w,remainder.energy);
     node(remainder,remainderX,homeY);
     node({name:"Home",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
     const values=this.totals||{},currency=h.config.currency||"EUR";
