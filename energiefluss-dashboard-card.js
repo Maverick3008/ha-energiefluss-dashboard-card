@@ -178,28 +178,21 @@ function mixParts(inputs, sinks, house) {
   return inputs.map(v=>100*v/total);
 }
 
-function houseMix(source, used, totals, daily, hues, measurement) {
+function houseMix(source, used, hues, measurement) {
   const keys=["grid","solar","battery"], names=["Netz","PV","Batterie"];
-  let parts, period;
-  if(daily && totals){
-    parts=mixParts([totals.imported,totals.solar,totals.discharged],[totals.exported,totals.charged],totals.used);
-    period="Tagesmix";
-  }
-  if(!parts && source.length && source.every(s=>Number.isFinite(s.w))){
-    parts=mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
-      source.map(s=>Math.max(0,-s.w)),used);
-    period="Live-Mix";
-  }
-  if(!parts)return "";
+  const valid=source.length && source.every(s=>Number.isFinite(s.w));
+  const parts=valid?mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
+    source.map(s=>Math.max(0,-s.w)),used):null;
   let offset=0;
-  const positive=keys.map((key,i)=>({color:hues[key],name:names[i],p:parts[i]})).filter(row=>row.p>0);
+  const rowsData=keys.map((key,i)=>({color:hues[key],name:names[i],p:parts?.[i]}));
+  const positive=rowsData.filter(row=>row.p>0);
   const ring=positive.map(({color,p})=>{
     const arc='<circle r="52" pathLength="100" transform="rotate(-90)" style="fill:none;stroke-width:6" stroke="'+color+'" stroke-dasharray="'+p+' '+(100-p)+'" stroke-dashoffset="'+(-offset)+'"/>';
     offset+=p;
     return arc;
   }).join("");
-  const rows=positive.map(({color,name,p},i)=>'<text y="'+(14+i*11)+'" style="fill:'+color+';font-weight:750;font-size:10px">'+name+' '+fmt(p)+' %</text>').join("");
-  return ring+'<text y="-27" font-size="10">Hausverbrauch</text><text y="-12" font-size="14" font-weight="bold">'+measurement+'</text><text y="1" font-size="9">'+period+'</text>'+rows;
+  const rows=rowsData.map(({color,name,p},i)=>'<text y="'+(14+i*11)+'" style="fill:'+color+';font-weight:750;font-size:10px">'+name+' '+(Number.isFinite(p)?fmt(p)+' %':'–')+'</text>').join("");
+  return ring+'<text y="-27" font-size="10">Hausverbrauch</text><text y="-12" font-size="14" font-weight="bold">'+measurement+'</text><text y="1" font-size="9">Live-Mix</text>'+rows;
 }
 
 function historyChart(rows,start,end,defaultUnit) {
@@ -272,7 +265,28 @@ class EnergyFlowDashboard extends HTMLElement {
   getCardSize(){return 8;}
   set hass(h){this.h=h;this.tick();}
   connectedCallback(){this.next=0;this.timer=setInterval(()=>this.tick(),15000);this.tick();}
-  disconnectedCallback(){clearInterval(this.timer);cancelAnimationFrame(this.frame);this.frame=0;}
+  disconnectedCallback(){this.diagramObserver?.disconnect();clearInterval(this.timer);cancelAnimationFrame(this.frame);this.frame=0;}
+  observeDiagram(){
+    this.diagramObserver?.disconnect();
+    const frame=this.shadowRoot.querySelector(".flow-frame");
+    const icons=frame.querySelectorAll(".device-icons ha-icon");
+    if(!icons.length)return;
+    const svg=frame.querySelector("svg");
+    const position=()=>{
+      const box=svg.viewBox.baseVal;
+      const w=svg.clientWidth,h=svg.clientHeight;
+      const scale=Math.min(w/box.width,h/box.height);
+      for(const icon of icons){
+        icon.style.left=((w-box.width*scale)/2+Number(icon.dataset.x)*scale)+"px";
+        icon.style.top=((h-box.height*scale)/2+Number(icon.dataset.y)*scale)+"px";
+        icon.style.setProperty("--mdc-icon-size",18*scale+"px");
+        icon.style.visibility="visible";
+      }
+    };
+    position();
+    this.diagramObserver=new ResizeObserver(position);
+    this.diagramObserver.observe(svg);
+  }
   tick(){
     if(!this.h || !this.cfg || !this.isConnected)return;
     if(Date.now()>=this.next && !this.busy)this.refresh();
@@ -354,7 +368,7 @@ class EnergyFlowDashboard extends HTMLElement {
     };
     const remainder={name:"Nicht erfasst",w:residual(used,"w"),energy:residual(this.totals?.used,"energy"),color:"#9099a3"};
     const cols=Math.max(3,Math.min(7,devices.length),source.length),width=cols*124+20,cx=width/2;
-    const lines=[],nodes=[];const homeY=216,sourceY=66;
+    const lines=[],nodes=[],icons=[];const homeY=216,sourceY=66;
     const activeFlows=[];
     const route=(key,x,y,tx,ty,color,power,energy)=>{
       const mid=(y+ty)/2, d="M"+x+" "+y+" C"+x+" "+mid+" "+tx+" "+mid+" "+tx+" "+ty;
@@ -374,7 +388,7 @@ class EnergyFlowDashboard extends HTMLElement {
     };
     const node=(n,x,y)=>{
       const icon=n.meter && n.meter!==c.vehicle_meter && c.device_icons?.[n.meter];
-      const glyph=icon?'<foreignObject x="-9" y="-40" width="18" height="18" pointer-events="none"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;height:18px"><ha-icon style="--mdc-icon-size:18px;width:18px;height:18px" icon="'+escape(icon)+'"></ha-icon></div></foreignObject>':"";
+      if(icon)icons.push('<ha-icon aria-hidden="true" data-x="'+x+'" data-y="'+(y-31)+'" icon="'+escape(icon)+'"></ha-icon>');
       const words=caption(n.name),text=words.map((w,i)=>'<text x="0" y="'+(-7-(words.length-1)*7+i*14)+'" font-size="'+Math.min(13,Math.floor(160/Math.max(1,w.length)))+'">'+escape(w)+'</text>').join("");
       // Home Assistant normalizes battery discharge as a positive supply.
       // Show battery power from the battery's perspective: discharge is negative.
@@ -393,7 +407,7 @@ class EnergyFlowDashboard extends HTMLElement {
         else if(level>0)overlay='<path d="M'+(-edge)+' '+top+' H'+edge+' A47 47 0 '+(level>.5?1:0)+' 1 '+(-edge)+' '+top+'Z" fill="'+n.color+'" opacity=".28"/>';
       }
       if(n.flash>0)overlay+='<circle r="52" style="fill:none;stroke-width:5;animation:halo 1.2s linear both;animation-delay:-'+(1-n.flash)*1.2+'s" class="halo" stroke="'+escape(n.color)+'"/>';
-      const mix=n.house?houseMix(source,used,this.totals,this.daily,hues,measurement):"";
+      const mix=n.house?houseMix(source,used,hues,measurement):"";
       const share=this.daily && this.showShare && (n.meter || n===remainder) && this.totals?.used>0 && Number.isFinite(n.energy)
         ? '<text y="39" font-size="11">'+fmt(100*n.energy/this.totals.used,1)+' %</text>':"";
       const action=n.house && this.daily?' data-action="share"':n.power?' data-power="'+escape(n.power)+'" data-name="'+escape(n.name)+'"':"";
@@ -405,7 +419,7 @@ class EnergyFlowDashboard extends HTMLElement {
         nodes.push('<g '+action+' data-entity="'+escape(n.entity||"")+'" transform="translate('+x+' '+y+')" style="color:'+escape(n.color)+'"><title>'+escape(n.name)+'</title>'+carGraphic(c.vehicle_image)+'<text y="31" font-size="13">'+label+'</text>'+bar+(share?'<g transform="translate(0 17)">'+share+'</g>':"")+'</g>');
         return;
       }
-      nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+glyph+(mix||(text+readings))+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
+      nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+(mix||(text+readings))+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
     for(const s of points){
@@ -444,10 +458,11 @@ class EnergyFlowDashboard extends HTMLElement {
       '<button type="button" data-mode="'+id+'" aria-pressed="'+((id==="daily")===Boolean(this.daily))+'">'+label+'</button>').join("");
     const controls='<div class="modes" role="group" aria-label="Anzeige des Energieflusses"><span>Energiefluss</span>'+modes+'</div>';
     const pane=this.history?'<div class="history"><b>'+escape(this.history.name)+' · Letzte 30 Minuten</b><button data-action="close" aria-label="Verlauf schließen">×</button><div>'+this.history.body+'</div><button data-action="details">Entitätsdetails</button></div>':"";
-    const html='<style>'+CSS_TEXT+COMPACT_CSS+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg>'+pane+'</ha-card>';
+    const html='<style>'+CSS_TEXT+COMPACT_CSS+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<div class="flow-frame"><svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg><div class="device-icons">'+icons.join("")+'</div></div>'+pane+'</ha-card>';
     if(html!==this.rendered){
       this.rendered=html;
       this.shadowRoot.innerHTML=html;
+      this.observeDiagram();
       // Replacing the SVG restarts CSS animations. Resume each wire at its
       // previous phase, integrating elapsed time at its previous speed.
       const now=performance.now();
@@ -465,6 +480,8 @@ class EnergyFlowDashboard extends HTMLElement {
 }
 const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 63.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-64}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
 const COMPACT_CSS = `
+.flow-frame{position:relative}.device-icons{position:absolute;inset:0;pointer-events:none}.device-icons ha-icon{position:absolute;visibility:hidden;transform:translate(-50%,-50%);width:var(--mdc-icon-size);height:var(--mdc-icon-size)}
+
 @keyframes halo { from {opacity:.8} to {opacity:0} }
 @media(prefers-reduced-motion:reduce){.halo{display:none}}
 .history { padding:8px; background:var(--secondary-background-color); border-radius:8px }
