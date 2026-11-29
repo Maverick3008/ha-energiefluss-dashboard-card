@@ -53,7 +53,7 @@ Die Live-Ansicht zeigt die Ladeleistung, die Tagesansicht die heute geladene Ene
 
 ## Strommix im Hausverbrauchskreis
 
-Der kräftige Ring und die fett gedruckten Quellen im Kreis verwenden dieselben Farben. Die Prozentwerte beziehen sich auf den Hausverbrauch. In beiden Ansichten steht derselbe Live-Mix. Netz, PV und Batterie behalten feste Zeilen. Bei eindeutigem Nullanteil steht 0 %, bei unbekannter Aufteilung ein Strich. Die Zahl über dem Mix zeigt je nach Ansicht die aktuelle Leistung oder den Tagesverbrauch.
+Der kräftige Ring und die fett gedruckten Quellen im Kreis verwenden dieselben Farben. Die Prozentwerte beziehen sich auf den Hausverbrauch. In beiden Ansichten steht derselbe Live-Mix. Netz, PV und Batterie behalten feste Zeilen. Bei gleichzeitiger Einspeisung oder Batterieladung mit mehreren aktiven Quellen verteilt die Karte den Hausverbrauch proportional zu deren Leistungen. Das Zeichen ≈ kennzeichnet diese Schätzung. Bei fehlenden oder widersprüchlichen Messdaten erscheinen Striche. Die Zahl über dem Mix zeigt je nach Ansicht die aktuelle Leistung oder den Tagesverbrauch.
 
 ## Gerätesymbole und Sensorsuche
 
