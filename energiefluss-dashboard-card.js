@@ -235,7 +235,7 @@ class EnergyFlowDashboard extends HTMLElement {
   static async getConfigElement(){
     if(!customElements.get("ha-form")){
       const helpers=await window.loadCardHelpers();
-      const button=helpers.createCardElement({type:"button",entity:"sun.sun"});
+      const button=await helpers.createCardElement({type:"button",entity:"sun.sun"});
       await button.constructor.getConfigElement();
     }
     return document.createElement(TAG + "-editor");
