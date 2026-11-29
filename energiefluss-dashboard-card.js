@@ -85,13 +85,59 @@ class EnergyFlowEditor extends HTMLElement {
 
 if (!customElements.get(TAG + "-editor")) customElements.define(TAG + "-editor", EnergyFlowEditor);
 
+// Only attribute energy when the live source readings determine the mix.
+function mixRing(sources, used) {
+  if (!(used > 0) || sources.some(s=>!Number.isFinite(s.w))) return "";
+  const supply=sources.filter(s=>s.w>0);
+  const types=new Set(supply.map(s=>s.type));
+  if (!supply.length || (types.size>1 && sources.some(s=>s.w<0))) return "";
+  const net=sum(sources.map(s=>s.w));
+  if (Math.abs(net-used)>Math.max(2,0.02*used)) return "";
+  const total=sum(supply.map(s=>s.w));
+  let offset=0;
+  return supply.map(s=>{
+    const percent=100*s.w/total;
+    const segment='<circle r="52" pathLength="100" transform="rotate(-90)" style="fill:none;stroke-width:4" stroke="'+s.color+'" stroke-dasharray="'+percent+' '+(100-percent)+'" stroke-dashoffset="'+(-offset)+'"><title>'+escape(s.name)+' '+fmt(percent)+' %</title></circle>';
+    offset+=percent;
+    return segment;
+  }).join("");
+}
+
+function historyChart(rows,start,end,defaultUnit) {
+  const scales={W:1,kW:1000,MW:1e6,mW:.001};
+  const points=rows.map(row=>{
+    const t=Date.parse(row.last_changed);
+    const raw=String(row.state??"").trim();
+    const w=raw===""?NaN:Number(raw)*scales[row.attributes?.unit_of_measurement??defaultUnit];
+    return {t:Math.max(start,t),w};
+  }).filter(p=>Number.isFinite(p.t)&&p.t<=end).sort((a,b)=>a.t-b.t);
+  const valid=points.filter(p=>Number.isFinite(p.w));
+  if (!valid.length) return "Keine Leistungsdaten in diesem Zeitraum.";
+  const low=valid.reduce((v,p)=>Math.min(v,p.w),0);
+  const high=valid.reduce((v,p)=>Math.max(v,p.w),0);
+  const x=t=>(4+392*(t-start)/(end-start)).toFixed(2);
+  const y=w=>(62-58*(w-low)/(high-low||1)).toFixed(2);
+  const path=points.map((p,i)=>Number.isFinite(p.w)?
+    'M'+x(p.t)+' '+y(p.w)+'H'+x(points[i+1]?.t??end)+
+    (Number.isFinite(points[i+1]?.w)?'V'+y(points[i+1].w):''):'').join('');
+  return '<svg class="history-chart" viewBox="0 0 400 66" role="img" aria-label="Leistungsverlauf in Watt"><path d="'+path+'" fill="none" stroke="currentColor" stroke-width="2"/></svg><small>−30 min · bis zum Öffnen · Spitze '+fmt(high)+' W</small>';
+}
+
 class EnergyFlowDashboard extends HTMLElement {
   constructor(){
     super(); this.attachShadow({mode:"open"}); this.next=0; this.rendered="";
     this.shadowRoot.addEventListener("click", e=>{
+      const action=e.target.closest("[data-action]")?.dataset.action;
+      if(action==="close"){this.history=null;this.paint();return;}
+      if(action==="details" && this.history){
+        this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:this.history.detail},bubbles:true,composed:true}));return;
+      }
+      if(action==="share"){this.showShare=!this.showShare;this.paint();return;}
+      const device=e.target.closest("[data-power]");
+      if(device){this.openHistory(device.dataset.power,device.dataset.name,device.dataset.entity);return;}
       const mode=e.target.closest("button[data-mode]")?.dataset.mode;
       if(mode) {
-        this.daily=mode==="daily";
+        this.daily=mode==="daily";this.history=null;
         this.paint();
         this.shadowRoot.querySelector('button[aria-pressed="true"]')?.focus({preventScroll:true});
         return;
@@ -99,6 +145,17 @@ class EnergyFlowDashboard extends HTMLElement {
       const id=e.target.closest("[data-entity]")?.dataset.entity;
       if(id && this.h?.states[id])this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:id},bubbles:true,composed:true}));
     });
+  }
+  async openHistory(id,name,detail){
+    const pane={name,detail,body:"Verlauf wird geladen …"};
+    this.history=pane;this.paint();
+    const end=Date.now(),start=end-30*60000;
+    try{
+      const query=new URLSearchParams({filter_entity_id:id,end_time:new Date(end).toISOString()});
+      const result=await this.h.callApi("GET","history/period/"+new Date(start).toISOString()+"?"+query);
+      pane.body=historyChart(result[0]??[],start,end,this.h.states[id]?.attributes.unit_of_measurement);
+    }catch{pane.body="Leistungsverlauf nicht verfügbar.";}
+    if(this.history===pane)this.paint();
   }
   setConfig(config){this.cfg=config;this.rendered="";this.paint();}
   static getConfigElement(){return document.createElement(TAG + "-editor");}
@@ -163,8 +220,18 @@ class EnergyFlowDashboard extends HTMLElement {
     const allDevices=this.pref.device_consumption.map((d,i)=>{
       const entity=c.power_overrides?.[d.stat_consumption]||d.stat_rate, state=h.states[d.stat_consumption];
       const name=d.name||state?.attributes.friendly_name?.replace(/\s+(Energie|Energy)$/i,"")||d.stat_consumption;
-      return {meter:d.stat_consumption,parent:d.included_in_stat,entity:this.daily?d.stat_consumption:entity,energy:this.dailyEnergy?.[d.stat_consumption]??null,w:watts(h,entity),name:name==="Aifryer"?"Airfryer":name,color:c.colors?.[d.stat_consumption]||colors[i%colors.length]};
+      return {power:entity,meter:d.stat_consumption,parent:d.included_in_stat,entity:this.daily?d.stat_consumption:entity,energy:this.dailyEnergy?.[d.stat_consumption]??null,w:watts(h,entity),name:name==="Aifryer"?"Airfryer":name,color:c.colors?.[d.stat_consumption]||colors[i%colors.length]};
     });
+    this.lastPower??=new Map();
+    const now=performance.now();
+    for(const device of allDevices){
+      const previous=this.lastPower.get(device.meter);
+      const w=device.w;
+      let until=previous?.until??0;
+      if(!this.daily && Number.isFinite(previous?.w) && w>=500 && previous.w<100 && w-previous.w>=500)until=now+1200;
+      this.lastPower.set(device.meter,{w,until});
+      device.flash=!this.daily && until>now?(until-now)/1200:0;
+    }
     const devices=allDevices.filter(d=>this.daily
       ? d.energy==null || d.energy>=Number(c.threshold_kwh??0.10)
       : d.w==null || Math.abs(d.w)>=Number(c.threshold??5));
@@ -206,7 +273,20 @@ class EnergyFlowDashboard extends HTMLElement {
       const readings = split ? n.flows.map(([label, value], index) =>
         '<text y="'+(9+index*12)+'" font-size="10">'+label+' '+fmt(value,2)+' kWh</text>'
       ).join("") : '<text class="value" y="23">'+measurement+'</text>';
-      nodes.push('<g transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+text+readings+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
+      let overlay="";
+      if(n.type==="battery" && Number.isFinite(n.soc)){
+        const level=Math.max(0,Math.min(100,n.soc))/100;
+        const top=47-94*level;
+        const edge=Math.sqrt(Math.max(0,47*47-top*top));
+        if(level===1)overlay='<circle r="47" style="fill:'+n.color+';opacity:.28"/>';
+        else if(level>0)overlay='<path d="M'+(-edge)+' '+top+' H'+edge+' A47 47 0 '+(level>.5?1:0)+' 1 '+(-edge)+' '+top+'Z" fill="'+n.color+'" opacity=".28"/>';
+      }
+      if(n.flash>0)overlay+='<circle r="52" style="fill:none;stroke-width:5;animation:halo 1.2s linear both;animation-delay:-'+(1-n.flash)*1.2+'s" class="halo" stroke="'+escape(n.color)+'"/>';
+      if(n.house && !this.daily)overlay+=mixRing(source,used);
+      const share=this.daily && this.showShare && (n.meter || n===remainder) && this.totals?.used>0 && Number.isFinite(n.energy)
+        ? '<text y="39" font-size="11">'+fmt(100*n.energy/this.totals.used,1)+' %</text>':"";
+      const action=n.house && this.daily?' data-action="share"':n.power?' data-power="'+escape(n.power)+'" data-name="'+escape(n.name)+'"':"";
+      nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+text+readings+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
     for(const s of points){
@@ -225,7 +305,7 @@ class EnergyFlowDashboard extends HTMLElement {
     const remainderX=cx+124;
     route('remainder',cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w,remainder.energy);
     node(remainder,remainderX,homeY);
-    node({name:"Hausverbrauch",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
+    node({house:true,name:"Hausverbrauch",energy:this.totals?.used,w:used,color:"#e2c3ff"},cx,homeY);
     const values=this.totals||{},currency=h.config.currency||"EUR";
     const tiles=[
       ["Hausverbrauch",values.used,"kWh"],["Netzbezug",values.imported,"kWh"],
@@ -244,7 +324,8 @@ class EnergyFlowDashboard extends HTMLElement {
     const modes=[["live","Live · W"],["daily","Heute · kWh"]].map(([id,label])=>
       '<button type="button" data-mode="'+id+'" aria-pressed="'+((id==="daily")===Boolean(this.daily))+'">'+label+'</button>').join("");
     const controls='<div class="modes" role="group" aria-label="Anzeige des Energieflusses"><span>Energiefluss</span>'+modes+'</div>';
-    const html='<style>'+CSS_TEXT+COMPACT_CSS+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg></ha-card>';
+    const pane=this.history?'<div class="history"><b>'+escape(this.history.name)+' · Letzte 30 Minuten</b><button data-action="close" aria-label="Verlauf schließen">×</button><div>'+this.history.body+'</div><button data-action="details">Entitätsdetails</button></div>':"";
+    const html='<style>'+CSS_TEXT+COMPACT_CSS+'</style><ha-card><header><b>'+escape(c.title||"Energiefluss")+'</b><span>Heute</span>'+prices+'</header><section>'+tiles+'</section>'+controls+(this.error?'<aside>Statistikabruf fehlgeschlagen · letzter verfügbarer Stand</aside>':'')+'<svg viewBox="0 0 '+width+' '+height+'" aria-label="'+(this.daily?'Energiefluss heute':'Aktueller Energiefluss')+'">'+lines.join("")+nodes.join("")+'</svg>'+pane+'</ha-card>';
     if(html!==this.rendered){
       this.rendered=html;
       this.shadowRoot.innerHTML=html;
@@ -265,6 +346,11 @@ class EnergyFlowDashboard extends HTMLElement {
 }
 const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 63.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-64}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
 const COMPACT_CSS = `
+@keyframes halo { from {opacity:.8} to {opacity:0} }
+@media(prefers-reduced-motion:reduce){.halo{display:none}}
+.history { padding:8px; background:var(--secondary-background-color); border-radius:8px }
+.history button {font:inherit;color:inherit;background:transparent;border:0;padding:8px;cursor:pointer}.history button[data-action=close]{float:right}.history-chart{height:72px;color:var(--primary-color)}
+
 :host { container-type: inline-size; }
 @container (max-width: 1100px) {
   ha-card { padding: 12px; }
