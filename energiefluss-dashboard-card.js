@@ -50,6 +50,14 @@ const thresholdFields = [
   { key: "threshold_kwh", label: "Mindestverbrauch heute (kWh)", fallback: 0.10, step: "any" }
 ];
 
+const vehicleFields = ["vehicle_meter","vehicle_image","vehicle_soc"];
+
+function carGraphic(image) {
+  // The built-in estate-car icon also covers missing or unreachable photos.
+  const icon='<g class="car-icon"><path d="M-55 -6 L-48 -18 Q-45 -23 -38 -24 L1 -24 Q10 -24 25 -12 L47 -8 Q54 -7 55 0 L54 6 H-55 Z" fill="currentColor"/><path d="M-39 -21 H-21 V-12 H-45 Z M-18 -21 H0 Q6 -21 19 -12 H-18 Z" fill="var(--card-background-color,#222)"/><g fill="#252b31" stroke="#a6b0bc" stroke-width="2"><ellipse cx="-34" cy="5" rx="8" ry="8"/><ellipse cx="34" cy="5" rx="8" ry="8"/></g></g>';
+  return icon+(image?'<image class="vehicle-photo" href="'+escape(image)+'" x="-58" y="-44" width="116" height="63" preserveAspectRatio="xMidYMax meet"/>':"");
+}
+
 class EnergyFlowEditor extends HTMLElement {
   constructor() {
     super();
@@ -57,23 +65,49 @@ class EnergyFlowEditor extends HTMLElement {
     root.innerHTML = `<style>
       :host { display: grid; gap: 16px; padding: 8px 0; }
       label { display: grid; gap: 5px; color: var(--primary-text-color); }
-      input { padding: 10px; font: inherit; color: inherit; background: var(--card-background-color);
+      input,select { padding: 10px; font: inherit; color: inherit; background: var(--card-background-color);
         border: 1px solid var(--divider-color); border-radius: 6px; }
     </style>` + thresholdFields.map(({key, label, step}) =>
       `<label>${label}<input name="${key}" type="number" min="0" step="${step}"></label>`
-    ).join("");
+    ).join("") + `<label>Fahrzeug-Verbraucher<select name="vehicle_meter"></select></label><label>Fahrzeugbild (optional)<input name="vehicle_image" placeholder="/local/cupra.png"></label><label>Ladestand-Sensor (optional)<input name="vehicle_soc" list="soc-options" placeholder="sensor.cupra_ladestand"></label><datalist id="soc-options"></datalist>`;
     root.addEventListener("change", ({target}) => {
       if (!this.config || !target.validity.valid) return;
       const config = {...this.config};
       if (target.value === "") delete config[target.name];
-      else config[target.name] = target.valueAsNumber;
+      else config[target.name] = target.type==="number"?target.valueAsNumber:target.value.trim();
       this.config = config;
       this.dispatchEvent(new CustomEvent("config-changed", {detail: {config}, bubbles: true, composed: true}));
     });
   }
 
+  set hass(h) {
+    if (!h || this.connection===h.connection && this.loaded) return;
+    this.connection=h.connection;
+    this.loaded=true;
+    this.shadowRoot.querySelector("#soc-options").innerHTML=Object.entries(h.states)
+      .filter(([id,s])=>id.startsWith("sensor.") && s.attributes.unit_of_measurement==="%")
+      .map(([id])=>'<option value="'+escape(id)+'"></option>').join("");
+    h.callWS({type:"energy/get_prefs"}).then(p=>{
+      this.meters=p.device_consumption??[];
+      this.refreshMeters();
+    }).catch(()=>{this.loaded=false;});
+  }
+
+  refreshMeters() {
+    const select=this.shadowRoot.querySelector("select");
+    const selected=this.config?.vehicle_meter||"";
+    const options=new Map((this.meters||[]).map(d=>[d.stat_consumption,d.name||d.stat_consumption]));
+    if(selected && !options.has(selected))options.set(selected,selected);
+    select.replaceChildren(new Option("Kein Fahrzeug",""),...Array.from(options,([id,name])=>new Option(name,id)));
+    select.value=selected;
+  }
+
   setConfig(config) {
     this.config = config;
+    this.refreshMeters();
+    for(const key of vehicleFields.slice(1)){
+      this.shadowRoot.querySelector('[name="'+key+'"]').value=config[key]||"";
+    }
     for (const {key, fallback} of thresholdFields) {
       const input = this.shadowRoot.querySelector(`[name="${key}"]`);
       const value = config[key] ?? "";
@@ -126,6 +160,9 @@ function historyChart(rows,start,end,defaultUnit) {
 class EnergyFlowDashboard extends HTMLElement {
   constructor(){
     super(); this.attachShadow({mode:"open"}); this.next=0; this.rendered="";
+    this.shadowRoot.addEventListener("load", e=>{
+      if(e.target.matches?.(".vehicle-photo"))e.target.previousElementSibling.style.display="none";
+    },true);
     this.shadowRoot.addEventListener("click", e=>{
       const action=e.target.closest("[data-action]")?.dataset.action;
       if(action==="close"){this.history=null;this.paint();return;}
@@ -286,6 +323,14 @@ class EnergyFlowDashboard extends HTMLElement {
       const share=this.daily && this.showShare && (n.meter || n===remainder) && this.totals?.used>0 && Number.isFinite(n.energy)
         ? '<text y="39" font-size="11">'+fmt(100*n.energy/this.totals.used,1)+' %</text>':"";
       const action=n.house && this.daily?' data-action="share"':n.power?' data-power="'+escape(n.power)+'" data-name="'+escape(n.name)+'"':"";
+      if(n.meter && n.meter===c.vehicle_meter){
+        const soc=number(h,c.vehicle_soc);
+        const label=this.daily?"Heute "+fmt(n.energy,2)+" kWh":
+          (n.w>0?"Lädt · ":"")+(Math.abs(n.w)>=1000?fmt(n.w/1000,1)+" kW":fmt(n.w)+" W");
+        const bar=soc!=null && soc>=0 && soc<=100?'<rect x="-45" y="36" width="61" height="5" rx="2" fill="var(--divider-color,#555)"/><rect x="-45" y="36" width="'+(61*soc/100)+'" height="5" rx="2" fill="'+escape(n.color)+'"/><text x="36" y="42" font-size="10">'+fmt(soc)+' %</text>':"";
+        nodes.push('<g '+action+' data-entity="'+escape(n.entity||"")+'" transform="translate('+x+' '+y+')" style="color:'+escape(n.color)+'"><title>'+escape(n.name)+'</title>'+carGraphic(c.vehicle_image)+'<text y="31" font-size="13">'+label+'</text>'+bar+(share?'<g transform="translate(0 17)">'+share+'</g>':"")+'</g>');
+        return;
+      }
       nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+text+readings+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
@@ -300,7 +345,7 @@ class EnergyFlowDashboard extends HTMLElement {
     bridge(g,b,hues.battery,g?.w>0 && b?.w<0 && points.filter(s=>s.type==="solar").every(s=>s.w===0));
     devices.forEach((n,i)=>{
       const row=Math.floor(i/cols),count=Math.min(cols,devices.length-row*cols),x=cx+(i%cols-(count-1)/2)*124,y=375+row*138;
-      route('device:'+n.meter,cx,homeY+49,x,y-49,n.color,n.w,n.energy);node(n,x,y);
+      route('device:'+n.meter,cx,homeY+49,x,y-(n.meter===c.vehicle_meter?(c.vehicle_image?44:24):49),n.color,n.w,n.energy);node(n,x,y);
     });
     const remainderX=cx+124;
     route('remainder',cx+49,homeY,remainderX-49,homeY,remainder.color,remainder.w,remainder.energy);
