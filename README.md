@@ -51,6 +51,12 @@ Wähle im visuellen Karteneditor unter **Fahrzeug-Verbraucher** den Ladeverbrauc
 
 Die Live-Ansicht zeigt die Ladeleistung, die Tagesansicht die heute geladene Energie. Die bestehenden W- und kWh-Schwellen gelten auch für das Fahrzeug. Ein Tipp öffnet bei vorhandenem Leistungssensor den Verlauf. In YAML heißen die drei Optionen `vehicle_meter` (Statistik-ID des Geräte-Energiezählers), `vehicle_image` und `vehicle_soc`.
 
+## Gerätesymbole und Sensorsuche
+
+Im visuellen Karteneditor unter **Verbraucher anpassen** den Namen oder die ID eines Energiezählers eintippen und den passenden Vorschlag auswählen. Über **Gerätesymbol** öffnet sich die Home-Assistant-Symbolsuche. Für die Waschmaschine etwa `mdi:washing-machine` wählen. Das Icon erscheint über dem Gerätenamen in der Live- und Tagesansicht. Durch Leeren der Auswahl lässt es sich entfernen.
+
+**Abweichender Leistungssensor** und **Ladestand-Sensor** unterstützen die Entitätssuche nach Namen oder ID. Die Fahrzeuganzeige verwendet weiterhin das gewählte Fahrzeugbild. In YAML ordnet `device_icons` jedem Geräte-Energiezähler sein Symbol zu, analog zu `power_overrides`.
+
 ## Optionale Anpassungen
 
 - `power_overrides` ordnet einem Energiezähler einen abweichenden Leistungssensor zu.
