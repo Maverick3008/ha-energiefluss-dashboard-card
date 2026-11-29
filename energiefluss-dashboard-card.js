@@ -67,7 +67,7 @@ class EnergyFlowEditor extends HTMLElement {
         border: 1px solid var(--divider-color); border-radius: 6px; }
     </style>` + thresholdFields.map(({key, label, step}) =>
       `<label>${label}<input name="${key}" type="number" min="0" step="${step}"></label>`
-    ).join("") + `<ha-form id="vehicle"></ha-form><label>Verbraucher anpassen<input id="device" list="meters" placeholder="Name oder Energiezähler suchen"></label><datalist id="meters"></datalist><ha-form id="device-options"></ha-form>`;
+    ).join("") + `<ha-form id="vehicle"></ha-form><label>Verbraucher suchen<input type="search" id="device-search" placeholder="Name oder Sensor-ID"></label><label>Verbraucher anpassen<select id="device"></select></label><ha-form id="device-options"></ha-form>`;
     this.device="";
     this.vehicle=root.querySelector("#vehicle");
     this.options=root.querySelector("#device-options");
@@ -76,7 +76,8 @@ class EnergyFlowEditor extends HTMLElement {
       {name:"icon",label:"Gerätesymbol",selector:{icon:{}}},
       {name:"power",label:"Abweichender Leistungssensor",selector:{entity:{filter:{domain:"sensor"}}}}
     ];
-    root.querySelector("#device").addEventListener("input",e=>{
+    root.querySelector("#device-search").addEventListener("input",()=>this.refreshDeviceList());
+    root.querySelector("#device").addEventListener("change",e=>{
       this.device=e.target.value;
       this.refreshOptions();
     });
@@ -126,13 +127,25 @@ class EnergyFlowEditor extends HTMLElement {
 
   refreshMeters() {
     const list=(this.meters||[]).map(d=>({value:d.stat_consumption,label:d.name||this.vehicle.hass?.states[d.stat_consumption]?.attributes.friendly_name||d.stat_consumption}));
-    this.shadowRoot.querySelector("#meters").replaceChildren(...list.map(d=>new Option(d.label,d.value)));
+    this.meterList=list;
+    this.refreshDeviceList();
     this.vehicle.schema=[
       {name:"vehicle_meter",label:"Fahrzeug-Verbraucher",selector:{select:{options:list,mode:"dropdown"}}},
       {name:"vehicle_image",label:"Fahrzeugbild (optional)",selector:{text:{}}},
       {name:"vehicle_soc",label:"Ladestand-Sensor (optional)",selector:{entity:{filter:{domain:"sensor",unit_of_measurement:"%"}}}}
     ];
     this.vehicle.data=Object.fromEntries(this.vehicle.schema.map(({name})=>[name,this.config?.[name]||""]));
+    this.refreshOptions();
+  }
+
+  refreshDeviceList() {
+    const select=this.shadowRoot.querySelector("#device");
+    const query=this.shadowRoot.querySelector("#device-search").value.trim().toLowerCase();
+    const matches=(this.meterList||[]).filter(d=>(d.label+" "+d.value).toLowerCase().includes(query));
+    select.replaceChildren(new Option(matches.length?"Verbraucher auswählen":"Keine passenden Verbraucher",""),
+      ...matches.map(d=>new Option(d.label+" · "+d.value,d.value)));
+    if(!matches.some(d=>d.value===this.device))this.device="";
+    select.value=this.device;
     this.refreshOptions();
   }
 
@@ -156,22 +169,37 @@ class EnergyFlowEditor extends HTMLElement {
 
 if (!customElements.get(TAG + "-editor")) customElements.define(TAG + "-editor", EnergyFlowEditor);
 
-// Only attribute energy when the live source readings determine the mix.
-function mixRing(sources, used) {
-  if (!(used > 0) || sources.some(s=>!Number.isFinite(s.w))) return "";
-  const supply=sources.filter(s=>s.w>0);
-  const types=new Set(supply.map(s=>s.type));
-  if (!supply.length || (types.size>1 && sources.some(s=>s.w<0))) return "";
-  const net=sum(sources.map(s=>s.w));
-  if (Math.abs(net-used)>Math.max(2,0.02*used)) return "";
-  const total=sum(supply.map(s=>s.w));
+// Separate incoming and outgoing energy: netting daily meters would hide charging/export.
+function mixParts(inputs, sinks, house) {
+  if(!(house>0) || [...inputs,...sinks].some(v=>!Number.isFinite(v)||v<0))return null;
+  const total=sum(inputs),out=sum(sinks);
+  if(!total || Math.abs(total-out-house)>Math.max(0.001,house*0.02))return null;
+  if(out>0 && inputs.filter(v=>v>0).length>1)return null;
+  return inputs.map(v=>100*v/total);
+}
+
+function houseMix(source, used, totals, daily, hues, measurement) {
+  const keys=["grid","solar","battery"], names=["Netz","PV","Batterie"];
+  let parts, period;
+  if(daily && totals){
+    parts=mixParts([totals.imported,totals.solar,totals.discharged],[totals.exported,totals.charged],totals.used);
+    period="Tagesmix";
+  }
+  if(!parts && source.length && source.every(s=>Number.isFinite(s.w))){
+    parts=mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
+      source.map(s=>Math.max(0,-s.w)),used);
+    period="Live-Mix";
+  }
+  if(!parts)return "";
   let offset=0;
-  return supply.map(s=>{
-    const percent=100*s.w/total;
-    const segment='<circle r="52" pathLength="100" transform="rotate(-90)" style="fill:none;stroke-width:4" stroke="'+s.color+'" stroke-dasharray="'+percent+' '+(100-percent)+'" stroke-dashoffset="'+(-offset)+'"><title>'+escape(s.name)+' '+fmt(percent)+' %</title></circle>';
-    offset+=percent;
-    return segment;
+  const positive=keys.map((key,i)=>({color:hues[key],name:names[i],p:parts[i]})).filter(row=>row.p>0);
+  const ring=positive.map(({color,p})=>{
+    const arc='<circle r="52" pathLength="100" transform="rotate(-90)" style="fill:none;stroke-width:6" stroke="'+color+'" stroke-dasharray="'+p+' '+(100-p)+'" stroke-dashoffset="'+(-offset)+'"/>';
+    offset+=p;
+    return arc;
   }).join("");
+  const rows=positive.map(({color,name,p},i)=>'<text y="'+(14+i*11)+'" style="fill:'+color+';font-weight:750;font-size:10px">'+name+' '+fmt(p)+' %</text>').join("");
+  return ring+'<text y="-27" font-size="10">Hausverbrauch</text><text y="-12" font-size="14" font-weight="bold">'+measurement+'</text><text y="1" font-size="9">'+period+'</text>'+rows;
 }
 
 function historyChart(rows,start,end,defaultUnit) {
@@ -365,7 +393,7 @@ class EnergyFlowDashboard extends HTMLElement {
         else if(level>0)overlay='<path d="M'+(-edge)+' '+top+' H'+edge+' A47 47 0 '+(level>.5?1:0)+' 1 '+(-edge)+' '+top+'Z" fill="'+n.color+'" opacity=".28"/>';
       }
       if(n.flash>0)overlay+='<circle r="52" style="fill:none;stroke-width:5;animation:halo 1.2s linear both;animation-delay:-'+(1-n.flash)*1.2+'s" class="halo" stroke="'+escape(n.color)+'"/>';
-      if(n.house && !this.daily)overlay+=mixRing(source,used);
+      const mix=n.house?houseMix(source,used,this.totals,this.daily,hues,measurement):"";
       const share=this.daily && this.showShare && (n.meter || n===remainder) && this.totals?.used>0 && Number.isFinite(n.energy)
         ? '<text y="39" font-size="11">'+fmt(100*n.energy/this.totals.used,1)+' %</text>':"";
       const action=n.house && this.daily?' data-action="share"':n.power?' data-power="'+escape(n.power)+'" data-name="'+escape(n.name)+'"':"";
@@ -377,7 +405,7 @@ class EnergyFlowDashboard extends HTMLElement {
         nodes.push('<g '+action+' data-entity="'+escape(n.entity||"")+'" transform="translate('+x+' '+y+')" style="color:'+escape(n.color)+'"><title>'+escape(n.name)+'</title>'+carGraphic(c.vehicle_image)+'<text y="31" font-size="13">'+label+'</text>'+bar+(share?'<g transform="translate(0 17)">'+share+'</g>':"")+'</g>');
         return;
       }
-      nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+glyph+text+readings+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
+      nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+glyph+(mix||(text+readings))+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
     for(const s of points){
