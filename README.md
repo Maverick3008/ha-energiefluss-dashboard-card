@@ -29,9 +29,17 @@ Der graue Kreis rechts neben Home zeigt den Hausverbrauch abzüglich der erfasst
 
 Die Punkte auf aktiven Leitungen haben einen größeren Abstand. Ihre Geschwindigkeit richtet sich im Live-Modus nach dem Anteil der jeweiligen Leistung am Hausverbrauch. In der Tagesansicht ruhen die Leitungen.
 
+## Anzeige und Bedienung ab Version 0.15
+
+- **Strommix:** In der Live-Ansicht zeigt ein farbiger Ring um „Hausverbrauch“ die Anteile der Stromquellen, wenn sich diese aus den aktuellen Leistungen eindeutig ableiten lassen.
+- **Batterie:** Bei bekanntem Ladezustand füllt sich der Batteriekreis von unten entsprechend dem Prozentwert.
+- **Einschaltimpuls:** Steigt ein Verbraucher ausgehend von weniger als 100 W um mindestens 500 W, leuchtet sein Kreis in der Live-Ansicht kurz auf.
+- **Leistungsverlauf:** Tippe auf einen Verbraucher mit Leistungssensor. Unter dem Diagramm erscheint sein Verlauf für die 30 Minuten vor dem Öffnen. Über „Entitätsdetails“ gelangst du zur Home-Assistant-Detailansicht.
+- **Tagesanteile:** Tippe unter „Heute · kWh“ auf „Hausverbrauch“, um die Anteile der sichtbaren Verbraucher und von „Nicht erfasst“ am Tagesverbrauch einzublenden. Ein zweiter Tipp blendet sie aus.
+
 ## Sensoren und Tageswerte
 
-Die Karte liest die Energie-Einstellungen ungefähr einmal pro Minute neu. Hinterlege für Geräte im Energie-Dashboard einen Leistungssensor in W oder kW. Bei weniger als 5 W blendet die Karte den Verbraucher aus. Der Schwellenwert ist einstellbar. Fehlende Live-Werte werden mit einem Strich dargestellt. Zum Öffnen der Entitätsdetails kann man einen Gerätekreis antippen.
+Die Karte liest die Energie-Einstellungen ungefähr einmal pro Minute neu. Hinterlege für Geräte im Energie-Dashboard einen Leistungssensor in W oder kW. Bei weniger als 5 W blendet die Karte den Verbraucher aus. Der Schwellenwert ist einstellbar. Fehlende Live-Werte werden mit einem Strich dargestellt. Die Entitätsdetails sind über den Gerätekreis erreichbar, bei Geräten mit Leistungssensor über den geöffneten Verlauf.
 
 Die Tagesübersicht enthält auch Batterieladung und -entladung. Der Kartenkopf zeigt den heutigen Durchschnittspreis je bezogener kWh aus den Bezugskosten einschließlich konfigurierter Tagesanpassung.
 
