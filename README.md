@@ -51,9 +51,13 @@ Wähle im visuellen Karteneditor unter **Fahrzeug-Verbraucher** den Ladeverbrauc
 
 Die Live-Ansicht zeigt die Ladeleistung, die Tagesansicht die heute geladene Energie. Die bestehenden W- und kWh-Schwellen gelten auch für das Fahrzeug. Ein Tipp öffnet bei vorhandenem Leistungssensor den Verlauf. In YAML heißen die drei Optionen `vehicle_meter` (Statistik-ID des Geräte-Energiezählers), `vehicle_image` und `vehicle_soc`.
 
+## Strommix im Hausverbrauchskreis
+
+Der kräftige Ring und die fett gedruckten Quellen im Kreis verwenden dieselben Farben. Die Prozentwerte beziehen sich auf den Hausverbrauch. In der Tagesansicht erscheint ein eindeutig berechenbarer Tagesmix. Sind die Tagesanteile wegen Ladung oder Einspeisung mehrdeutig, zeigt die Karte einen eindeutig bestimmbaren aktuellen Mix mit der Beschriftung **Live-Mix**. Fehlen die nötigen Daten, bleibt der Hausverbrauch sichtbar.
+
 ## Gerätesymbole und Sensorsuche
 
-Im visuellen Karteneditor unter **Verbraucher anpassen** den Namen oder die ID eines Energiezählers eintippen und den passenden Vorschlag auswählen. Über **Gerätesymbol** öffnet sich die Home-Assistant-Symbolsuche. Für die Waschmaschine etwa `mdi:washing-machine` wählen. Das Icon erscheint über dem Gerätenamen in der Live- und Tagesansicht. Durch Leeren der Auswahl lässt es sich entfernen.
+Im visuellen Karteneditor unter **Verbraucher anpassen** das Dropdown öffnen und einen der im Energie-Dashboard konfigurierten Verbraucher auswählen. Das Suchfeld darüber filtert nach Name oder Sensor-ID. Über **Gerätesymbol** öffnet sich die Home-Assistant-Symbolsuche. Für die Waschmaschine etwa `mdi:washing-machine` wählen. Das Icon erscheint über dem Gerätenamen in der Live- und Tagesansicht. Durch Leeren der Auswahl lässt es sich entfernen.
 
 **Abweichender Leistungssensor** und **Ladestand-Sensor** unterstützen die Entitätssuche nach Namen oder ID. Die Fahrzeuganzeige verwendet weiterhin das gewählte Fahrzeugbild. In YAML ordnet `device_icons` jedem Geräte-Energiezähler sein Symbol zu, analog zu `power_overrides`.
 
