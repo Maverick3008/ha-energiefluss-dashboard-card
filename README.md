@@ -45,6 +45,12 @@ Die Tagesübersicht enthält auch Batterieladung und -entladung. Der Kartenkopf 
 
 Die Tageswerte stammen aus den Recorder-Statistiken seit Mitternacht in der Home-Assistant-Zeitzone und können den Live-Werten etwas hinterherlaufen. Für die Kostenanzeige muss im Energie-Dashboard eine Kostenerfassung für den Netzbezug eingerichtet sein. Konfigurierte Einspeiseerlöse werden abgezogen.
 
+## Fahrzeug im Energiefluss
+
+Wähle im visuellen Karteneditor unter **Fahrzeug-Verbraucher** den Ladeverbraucher aus dem Energie-Dashboard aus. Die Standardgrafik ist eine Kombi-Silhouette. Für ein eigenes freigestelltes Foto lege beispielsweise `cupra.png` in `/config/www/` ab und trage `/local/cupra.png` als Fahrzeugbild ein. Ein optionaler Ladestand-Sensor mit Prozentwert aktiviert den Ladebalken.
+
+Die Live-Ansicht zeigt die Ladeleistung, die Tagesansicht die heute geladene Energie. Die bestehenden W- und kWh-Schwellen gelten auch für das Fahrzeug. Ein Tipp öffnet bei vorhandenem Leistungssensor den Verlauf. In YAML heißen die drei Optionen `vehicle_meter` (Statistik-ID des Geräte-Energiezählers), `vehicle_image` und `vehicle_soc`.
+
 ## Optionale Anpassungen
 
 - `power_overrides` ordnet einem Energiezähler einen abweichenden Leistungssensor zu.
