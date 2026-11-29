@@ -174,15 +174,16 @@ function mixParts(inputs, sinks, house) {
   if(!(house>0) || [...inputs,...sinks].some(v=>!Number.isFinite(v)||v<0))return null;
   const total=sum(inputs),out=sum(sinks);
   if(!total || Math.abs(total-out-house)>Math.max(0.001,house*0.02))return null;
-  if(out>0 && inputs.filter(v=>v>0).length>1)return null;
-  return inputs.map(v=>100*v/total);
+  return {parts:inputs.map(v=>100*v/total),estimated:out>0 && inputs.filter(v=>v>0).length>1};
 }
 
 function houseMix(source, used, hues, measurement) {
   const keys=["grid","solar","battery"], names=["Netz","PV","Batterie"];
   const valid=source.length && source.every(s=>Number.isFinite(s.w));
-  const parts=valid?mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
+  const mix=valid?mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
     source.map(s=>Math.max(0,-s.w)),used):null;
+  const parts=mix?.parts;
+  const label=mix?.estimated?'Live-Mix ≈':'Live-Mix';
   let offset=0;
   const rowsData=keys.map((key,i)=>({color:hues[key],name:names[i],p:parts?.[i]}));
   const positive=rowsData.filter(row=>row.p>0);
@@ -192,7 +193,7 @@ function houseMix(source, used, hues, measurement) {
     return arc;
   }).join("");
   const rows=rowsData.map(({color,name,p},i)=>'<text y="'+(14+i*11)+'" style="fill:'+color+';font-weight:750;font-size:10px">'+name+' '+(Number.isFinite(p)?fmt(p)+' %':'–')+'</text>').join("");
-  return ring+'<text y="-27" font-size="10">Hausverbrauch</text><text y="-12" font-size="14" font-weight="bold">'+measurement+'</text><text y="1" font-size="9">Live-Mix</text>'+rows;
+  return ring+'<text y="-27" font-size="10">Hausverbrauch</text><text y="-12" font-size="14" font-weight="bold">'+measurement+'</text><text y="1" font-size="9">'+label+'</text>'+rows;
 }
 
 function historyChart(rows,start,end,defaultUnit) {
