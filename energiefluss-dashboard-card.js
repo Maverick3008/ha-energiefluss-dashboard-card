@@ -50,8 +50,6 @@ const thresholdFields = [
   { key: "threshold_kwh", label: "Mindestverbrauch heute (kWh)", fallback: 0.10, step: "any" }
 ];
 
-const vehicleFields = ["vehicle_meter","vehicle_image","vehicle_soc"];
-
 function carGraphic(image) {
   // The built-in estate-car icon also covers missing or unreachable photos.
   const icon='<g class="car-icon"><path d="M-55 -6 L-48 -18 Q-45 -23 -38 -24 L1 -24 Q10 -24 25 -12 L47 -8 Q54 -7 55 0 L54 6 H-55 Z" fill="currentColor"/><path d="M-39 -21 H-21 V-12 H-45 Z M-18 -21 H0 Q6 -21 19 -12 H-18 Z" fill="var(--card-background-color,#222)"/><g fill="#252b31" stroke="#a6b0bc" stroke-width="2"><ellipse cx="-34" cy="5" rx="8" ry="8"/><ellipse cx="34" cy="5" rx="8" ry="8"/></g></g>';
@@ -69,24 +67,57 @@ class EnergyFlowEditor extends HTMLElement {
         border: 1px solid var(--divider-color); border-radius: 6px; }
     </style>` + thresholdFields.map(({key, label, step}) =>
       `<label>${label}<input name="${key}" type="number" min="0" step="${step}"></label>`
-    ).join("") + `<label>Fahrzeug-Verbraucher<select name="vehicle_meter"></select></label><label>Fahrzeugbild (optional)<input name="vehicle_image" placeholder="/local/cupra.png"></label><label>Ladestand-Sensor (optional)<input name="vehicle_soc" list="soc-options" placeholder="sensor.cupra_ladestand"></label><datalist id="soc-options"></datalist>`;
+    ).join("") + `<ha-form id="vehicle"></ha-form><label>Verbraucher anpassen<input id="device" list="meters" placeholder="Name oder Energiezähler suchen"></label><datalist id="meters"></datalist><ha-form id="device-options"></ha-form>`;
+    this.device="";
+    this.vehicle=root.querySelector("#vehicle");
+    this.options=root.querySelector("#device-options");
+    this.vehicle.computeLabel=this.options.computeLabel=field=>field.label;
+    this.options.schema=[
+      {name:"icon",label:"Gerätesymbol",selector:{icon:{}}},
+      {name:"power",label:"Abweichender Leistungssensor",selector:{entity:{filter:{domain:"sensor"}}}}
+    ];
+    root.querySelector("#device").addEventListener("input",e=>{
+      this.device=e.target.value;
+      this.refreshOptions();
+    });
+    this.vehicle.addEventListener("value-changed",e=>{
+      if(!this.config)return;
+      const config={...this.config};
+      for(const {name} of this.vehicle.schema){
+        if(e.detail.value[name])config[name]=e.detail.value[name];else delete config[name];
+      }
+      this.publish(config);
+    });
+    this.options.addEventListener("value-changed",e=>{
+      if(!this.device || this.options.hidden)return;
+      const config={...this.config};
+      for(const [key,field] of [["device_icons","icon"],["power_overrides","power"]]){
+        const map={...config[key]};
+        if(e.detail.value[field])map[this.device]=e.detail.value[field];else delete map[this.device];
+        if(Object.keys(map).length)config[key]=map;else delete config[key];
+      }
+      this.publish(config);
+    });
     root.addEventListener("change", ({target}) => {
-      if (!this.config || !target.validity.valid) return;
+      if (!this.config || target.type!=="number" || !target.name || !target.validity.valid) return;
       const config = {...this.config};
       if (target.value === "") delete config[target.name];
       else config[target.name] = target.type==="number"?target.valueAsNumber:target.value.trim();
-      this.config = config;
-      this.dispatchEvent(new CustomEvent("config-changed", {detail: {config}, bubbles: true, composed: true}));
+      this.publish(config);
     });
   }
 
+  publish(config) {
+    this.config=config;
+    this.dispatchEvent(new CustomEvent("config-changed",{detail:{config},bubbles:true,composed:true}));
+  }
+
   set hass(h) {
-    if (!h || this.connection===h.connection && this.loaded) return;
+    if(!h)return;
+    this.vehicle.hass=this.options.hass=h;
+    if(this.connection===h.connection && this.loaded)return;
     this.connection=h.connection;
     this.loaded=true;
-    this.shadowRoot.querySelector("#soc-options").innerHTML=Object.entries(h.states)
-      .filter(([id,s])=>id.startsWith("sensor.") && s.attributes.unit_of_measurement==="%")
-      .map(([id])=>'<option value="'+escape(id)+'"></option>').join("");
     h.callWS({type:"energy/get_prefs"}).then(p=>{
       this.meters=p.device_consumption??[];
       this.refreshMeters();
@@ -94,20 +125,26 @@ class EnergyFlowEditor extends HTMLElement {
   }
 
   refreshMeters() {
-    const select=this.shadowRoot.querySelector("select");
-    const selected=this.config?.vehicle_meter||"";
-    const options=new Map((this.meters||[]).map(d=>[d.stat_consumption,d.name||d.stat_consumption]));
-    if(selected && !options.has(selected))options.set(selected,selected);
-    select.replaceChildren(new Option("Kein Fahrzeug",""),...Array.from(options,([id,name])=>new Option(name,id)));
-    select.value=selected;
+    const list=(this.meters||[]).map(d=>({value:d.stat_consumption,label:d.name||this.vehicle.hass?.states[d.stat_consumption]?.attributes.friendly_name||d.stat_consumption}));
+    this.shadowRoot.querySelector("#meters").replaceChildren(...list.map(d=>new Option(d.label,d.value)));
+    this.vehicle.schema=[
+      {name:"vehicle_meter",label:"Fahrzeug-Verbraucher",selector:{select:{options:list,mode:"dropdown"}}},
+      {name:"vehicle_image",label:"Fahrzeugbild (optional)",selector:{text:{}}},
+      {name:"vehicle_soc",label:"Ladestand-Sensor (optional)",selector:{entity:{filter:{domain:"sensor",unit_of_measurement:"%"}}}}
+    ];
+    this.vehicle.data=Object.fromEntries(this.vehicle.schema.map(({name})=>[name,this.config?.[name]||""]));
+    this.refreshOptions();
+  }
+
+  refreshOptions() {
+    this.options.hidden=!this.meters?.some(d=>d.stat_consumption===this.device);
+    this.options.style.display=this.options.hidden?"none":"block";
+    this.options.data={icon:this.config?.device_icons?.[this.device]||"",power:this.config?.power_overrides?.[this.device]||""};
   }
 
   setConfig(config) {
-    this.config = config;
+    this.config=config;
     this.refreshMeters();
-    for(const key of vehicleFields.slice(1)){
-      this.shadowRoot.querySelector('[name="'+key+'"]').value=config[key]||"";
-    }
     for (const {key, fallback} of thresholdFields) {
       const input = this.shadowRoot.querySelector(`[name="${key}"]`);
       const value = config[key] ?? "";
@@ -195,7 +232,14 @@ class EnergyFlowDashboard extends HTMLElement {
     if(this.history===pane)this.paint();
   }
   setConfig(config){this.cfg=config;this.rendered="";this.paint();}
-  static getConfigElement(){return document.createElement(TAG + "-editor");}
+  static async getConfigElement(){
+    if(!customElements.get("ha-form")){
+      const helpers=await window.loadCardHelpers();
+      const button=helpers.createCardElement({type:"button",entity:"sun.sun"});
+      await button.constructor.getConfigElement();
+    }
+    return document.createElement(TAG + "-editor");
+  }
   static getStubConfig(){return {threshold:5, threshold_kwh:0.10};}
   getCardSize(){return 8;}
   set hass(h){this.h=h;this.tick();}
@@ -301,6 +345,8 @@ class EnergyFlowDashboard extends HTMLElement {
       }
     };
     const node=(n,x,y)=>{
+      const icon=n.meter && n.meter!==c.vehicle_meter && c.device_icons?.[n.meter];
+      const glyph=icon?'<foreignObject x="-9" y="-40" width="18" height="18" pointer-events="none"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;height:18px"><ha-icon style="--mdc-icon-size:18px;width:18px;height:18px" icon="'+escape(icon)+'"></ha-icon></div></foreignObject>':"";
       const words=caption(n.name),text=words.map((w,i)=>'<text x="0" y="'+(-7-(words.length-1)*7+i*14)+'" font-size="'+Math.min(13,Math.floor(160/Math.max(1,w.length)))+'">'+escape(w)+'</text>').join("");
       // Home Assistant normalizes battery discharge as a positive supply.
       // Show battery power from the battery's perspective: discharge is negative.
@@ -331,7 +377,7 @@ class EnergyFlowDashboard extends HTMLElement {
         nodes.push('<g '+action+' data-entity="'+escape(n.entity||"")+'" transform="translate('+x+' '+y+')" style="color:'+escape(n.color)+'"><title>'+escape(n.name)+'</title>'+carGraphic(c.vehicle_image)+'<text y="31" font-size="13">'+label+'</text>'+bar+(share?'<g transform="translate(0 17)">'+share+'</g>':"")+'</g>');
         return;
       }
-      nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+text+readings+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
+      nodes.push('<g '+action+' transform="translate('+x+' '+y+')" data-entity="'+escape(n.entity||"")+'"><title>'+escape(n.name)+'</title><circle r="49" stroke="'+n.color+'"/>'+overlay+glyph+text+readings+share+(n.soc!=null?'<text y="39" font-size="11">'+fmt(n.soc)+' %</text>':'')+'</g>');
     };
     const points=source.map((s,i)=>({...s,x:cx+(i-(source.length-1)/2)*124}));
     for(const s of points){
