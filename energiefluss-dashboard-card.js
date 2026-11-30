@@ -177,13 +177,51 @@ function mixParts(inputs, sinks, house) {
   return {parts:inputs.map(v=>100*v/total),estimated:out>0 && inputs.filter(v=>v>0).length>1};
 }
 
-function houseMix(source, used, hues, measurement) {
+function liveHouseMix(source, used) {
   const keys=["grid","solar","battery"], names=["Netz","PV","Batterie"];
   const valid=source.length && source.every(s=>Number.isFinite(s.w));
-  const mix=valid?mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
+  return valid?mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
     source.map(s=>Math.max(0,-s.w)),used):null;
+}
+
+// Allocate only the supply that reached the house in each recorder interval.
+function dailyHouseMix(stats, groups, used) {
+  if (!(used > 0)) return null;
+  const buckets = new Map();
+  const meterCount = groups.flat().filter(Boolean).length;
+  for (const [index, ids] of groups.entries()) {
+    for (const id of ids.filter(Boolean)) {
+      const rows = stats[id];
+      if (!rows?.length) return null;
+      for (const {start, change} of rows) {
+        if (start == null || !Number.isFinite(change) || change < 0) return null;
+        const bucket = buckets.get(start) ?? {energy: [0, 0, 0, 0, 0], count: 0};
+        bucket.energy[index] += change;
+        bucket.count++;
+        buckets.set(start, bucket);
+      }
+    }
+  }
+  const supplied = [0, 0, 0];
+  let estimated = false;
+  for (const {energy, count} of buckets.values()) {
+    if (count !== meterCount) return null;
+    const inputs = energy.slice(0, 3);
+    const incoming = sum(inputs);
+    const outgoing = energy[3] + energy[4];
+    const house = incoming - outgoing;
+    if (house < -0.001) return null;
+    if (house <= 0) continue;
+    inputs.forEach((value, i) => { supplied[i] += house * value / incoming; });
+    if (outgoing > 0 && inputs.filter(v => v > 0).length > 1) estimated = true;
+  }
+  const mix = mixParts(supplied, [], used);
+  return mix && {...mix, estimated};
+}
+
+function houseMix(mix, daily, hues, measurement) {
   const parts=mix?.parts;
-  const label=mix?.estimated?'Live-Mix ≈':'Live-Mix';
+  const label=(daily?"Tagesmix":"Live-Mix")+(mix?.estimated?" ≈":"");
   let offset=0;
   const rowsData=keys.map((key,i)=>({color:hues[key],name:names[i],p:parts?.[i]}));
   const positive=rowsData.filter(row=>row.p>0);
@@ -319,7 +357,8 @@ class EnergyFlowDashboard extends HTMLElement {
       const adjustment=grid.reduce((v,g)=>v+Number(g.cost_adjustment_day||0),0);
       const imported=total(from);
       const averagePrice=imported>0 && importCost!=null?(importCost+adjustment)/imported:null;
-      this.totals={used,imported,averagePrice,exported:total(to),solar:total(pv),charged:total(ch),discharged:total(dis),cost:cost==null?null:cost+adjustment};
+      const mix=dailyHouseMix(stats,[from,pv,dis,to,ch],used);
+      this.totals={mix,used,imported,averagePrice,exported:total(to),solar:total(pv),charged:total(ch),discharged:total(dis),cost:cost==null?null:cost+adjustment};
       this.error="";this.next=now+60000;
     }catch(e){this.error=String(e?.message||e);this.next=now+20000;}
     finally{this.busy=false;this.paint();}
@@ -408,7 +447,7 @@ class EnergyFlowDashboard extends HTMLElement {
         else if(level>0)overlay='<path d="M'+(-edge)+' '+top+' H'+edge+' A47 47 0 '+(level>.5?1:0)+' 1 '+(-edge)+' '+top+'Z" fill="'+n.color+'" opacity=".28"/>';
       }
       if(n.flash>0)overlay+='<circle r="52" style="fill:none;stroke-width:5;animation:halo 1.2s linear both;animation-delay:-'+(1-n.flash)*1.2+'s" class="halo" stroke="'+escape(n.color)+'"/>';
-      const mix=n.house?houseMix(source,used,hues,measurement):"";
+      const mix=n.house?houseMix(this.daily?this.totals?.mix:liveHouseMix(source,used),this.daily,hues,measurement):"";
       const share=this.daily && this.showShare && (n.meter || n===remainder) && this.totals?.used>0 && Number.isFinite(n.energy)
         ? '<text y="39" font-size="11">'+fmt(100*n.energy/this.totals.used,1)+' %</text>':"";
       const action=n.house && this.daily?' data-action="share"':n.power?' data-power="'+escape(n.power)+'" data-name="'+escape(n.name)+'"':"";
