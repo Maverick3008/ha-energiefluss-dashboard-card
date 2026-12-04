@@ -399,7 +399,14 @@ class EnergyFlowDashboard extends HTMLElement {
     }
     const devices=allDevices.filter(d=>this.daily
       ? d.energy==null || d.energy>=Number(c.threshold_kwh??0.10)
-      : d.w==null || Math.abs(d.w)>=Number(c.threshold??5));
+      : d.w==null || Math.abs(d.w)>=Number(c.threshold??5))
+      .sort((a,b)=>{
+        const value=d=>this.daily?d.energy:d.w==null?null:Math.abs(d.w);
+        const av=value(a),bv=value(b);
+        if(!Number.isFinite(av))return Number.isFinite(bv)?1:0;
+        if(!Number.isFinite(bv))return -1;
+        return bv-av;
+      });
     const homeSource=sources.filter(s=>s.type==="home" && (s.stat_rate||s.stat_rate_inverted||s.stat_rate_from||s.stat_rate_to));
     const used=sum(homeSource.length?homeSource.map(s=>live(h,s)):source.map(s=>s.w));
     const meters=new Set(allDevices.map(d=>d.meter));
