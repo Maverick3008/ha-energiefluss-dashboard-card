@@ -53,7 +53,8 @@ const thresholdFields = [
 function carGraphic(image) {
   // The built-in estate-car icon also covers missing or unreachable photos.
   const icon='<g class="car-icon"><path d="M-55 -6 L-48 -18 Q-45 -23 -38 -24 L1 -24 Q10 -24 25 -12 L47 -8 Q54 -7 55 0 L54 6 H-55 Z" fill="currentColor"/><path d="M-39 -21 H-21 V-12 H-45 Z M-18 -21 H0 Q6 -21 19 -12 H-18 Z" fill="var(--card-background-color,#222)"/><g fill="#252b31" stroke="#a6b0bc" stroke-width="2"><ellipse cx="-34" cy="5" rx="8" ry="8"/><ellipse cx="34" cy="5" rx="8" ry="8"/></g></g>';
-  return icon+(image?'<image class="vehicle-photo" href="'+escape(image)+'" x="-58" y="-44" width="116" height="63" preserveAspectRatio="xMidYMax meet"/>':"");
+  if (!image) return icon;
+  return '<image class="vehicle-photo" href="'+escape(image)+'" x="-58" y="-44" width="116" height="63" preserveAspectRatio="xMidYMax meet"/>' + icon;
 }
 
 class EnergyFlowEditor extends HTMLElement {
@@ -258,8 +259,8 @@ function historyChart(rows,start,end,defaultUnit) {
 class EnergyFlowDashboard extends HTMLElement {
   constructor(){
     super(); this.attachShadow({mode:"open"}); this.next=0; this.rendered="";
-    this.shadowRoot.addEventListener("load", e=>{
-      if(e.target.matches?.(".vehicle-photo"))e.target.previousElementSibling.style.display="none";
+    this.shadowRoot.addEventListener("error", e=>{
+      if(e.target.matches?.(".vehicle-photo")) e.target.remove();
     },true);
     this.shadowRoot.addEventListener("click", e=>{
       const action=e.target.closest("[data-action]")?.dataset.action;
@@ -527,7 +528,7 @@ class EnergyFlowDashboard extends HTMLElement {
     }
   }
 }
-const CSS_TEXT='.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 63.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-64}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
+const CSS_TEXT='.vehicle-photo + .car-icon{display:none}.modes{display:flex;gap:4px;align-items:center;margin:14px 0}.modes span{font-size:.85rem;margin-right:6px}.modes button{font:inherit;font-size:.85rem;color:var(--primary-text-color);background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;min-height:40px;padding:4px 12px;cursor:pointer}.modes button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}:host{display:block}ha-card{display:block;padding:clamp(12px,2vw,24px);color:var(--primary-text-color)}header{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}header{flex-wrap:wrap}.price{margin-left:auto}header b{font-size:1.4rem}header span,section span,small,aside{color:var(--secondary-text-color)}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(7rem,100%),1fr));gap:6px}section div{min-width:0;padding:10px 6px;border-radius:10px;background:var(--secondary-background-color)}section span,section strong{display:block}section span{font-size:.78rem}section strong{font-size:1.15rem;margin-top:4px;font-variant-numeric:tabular-nums}small{font-size:.75em}svg{display:block;width:100%;max-height:clamp(320px,69dvh,900px);margin:auto}circle{fill:var(--ha-card-background,var(--card-background-color,#222));stroke-width:3}text{fill:var(--primary-text-color);text-anchor:middle;font-family:inherit}.value{font-weight:650;font-size:16px}.wire,.dots{fill:none;stroke-linecap:round}.wire{stroke-width:3;opacity:.38}.dots{stroke-width:6;stroke-dasharray:.1 63.9;animation:travel 1.6s linear infinite}@keyframes travel{to{stroke-dashoffset:-64}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}';
 const COMPACT_CSS = `
 .flow-frame{position:relative}.device-icons{position:absolute;inset:0;pointer-events:none}.device-icons ha-icon{position:absolute;visibility:hidden;transform:translate(-50%,-50%);width:var(--mdc-icon-size);height:var(--mdc-icon-size)}
 
