@@ -178,7 +178,7 @@ function mixParts(inputs, sinks, house) {
 }
 
 function liveHouseMix(source, used) {
-  const keys=["grid","solar","battery"], names=["Netz","PV","Batterie"];
+  const keys=["grid","solar","battery"];
   const valid=source.length && source.every(s=>Number.isFinite(s.w));
   return valid?mixParts(keys.map(k=>sum(source.filter(s=>s.type===k).map(s=>Math.max(0,s.w)))),
     source.map(s=>Math.max(0,-s.w)),used):null;
@@ -220,6 +220,7 @@ function dailyHouseMix(stats, groups, used) {
 }
 
 function houseMix(mix, daily, hues, measurement) {
+  const keys=["grid","solar","battery"], names=["Netz","PV","Batterie"];
   const parts=mix?.parts;
   const label=(daily?"Tagesmix":"Live-Mix")+(mix?.estimated?" ≈":"");
   let offset=0;
@@ -353,7 +354,8 @@ class EnergyFlowDashboard extends HTMLElement {
       const minus=arr=>arr.map(v=>v==null?null:-v);
       const used=home.length?total(home.map(s=>s.stat_energy_to)):sum([total(from),total(pv),total(dis),...minus([total(to),total(ch)])]);
       const importCost=costs.length && costs.every(Boolean)?total(costs):null;
-      const cost=sum([importCost,...minus([total(gains.filter(Boolean))])]);
+      const exportRevenue=gains.every(Boolean)?total(gains):null;
+      const cost=sum([importCost,...minus([exportRevenue])]);
       const adjustment=grid.reduce((v,g)=>v+Number(g.cost_adjustment_day||0),0);
       const imported=total(from);
       const averagePrice=imported>0 && importCost!=null?(importCost+adjustment)/imported:null;
